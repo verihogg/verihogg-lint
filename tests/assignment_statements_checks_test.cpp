@@ -1,0 +1,115 @@
+#include <Surelog/API/Surelog.h>
+#include <Surelog/CommandLine/CommandLineParser.h>
+#include <Surelog/Common/FileSystem.h>
+#include <Surelog/Design/Design.h>
+#include <Surelog/ErrorReporting/ErrorContainer.h>
+#include <Surelog/ErrorReporting/Waiver.h>
+#include <Surelog/SourceCompile/SymbolTable.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "main/lint_rules.h"
+#include "rules/nonblocking_assignment_in_function.h"
+#include "utils/init.h"
+
+namespace SL = SURELOG;
+
+namespace {
+
+struct AssignmentCase {
+  std::string filename;
+  std::vector<unsigned> expectedLines;
+  bool waive = false;
+};
+
+class NonblockingAssignmentInFunctionTest
+    : public ::testing::TestWithParam<AssignmentCase> {};
+
+TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
+  const auto& testCase = GetParam();
+  const std::filesystem::path inputPath =
+      std::filesystem::path{VERIHOGG_TEST_ASSIGNMENT_ROOT} / testCase.filename;
+  ASSERT_TRUE(std::filesystem::is_regular_file(inputPath));
+
+  SL::SymbolTable symbols;
+  SL::ErrorContainer errors(&symbols);
+  verihogg_lint::RegisterLintRules();
+  SL::CommandLineParser commandLine(&errors, &symbols, false, false);
+  InitCommandLineParser(&commandLine);
+
+  const std::string inputFilename = inputPath.string();
+  std::array<const char*, 3> arguments = {"verihogg-assignment-test",
+                                          inputFilename.c_str(), "-nobuiltin"};
+  ASSERT_TRUE(commandLine.parseCommandLine(static_cast<int>(arguments.size()),
+                                           arguments.data()));
+
+  const std::unique_ptr<SL::scompiler, decltype(&SL::shutdown_compiler)>
+      compiler(SL::start_compiler(&commandLine), SL::shutdown_compiler);
+  ASSERT_NE(compiler, nullptr);
+  auto* design = SL::get_design(compiler.get());
+  ASSERT_NE(design, nullptr);
+  ASSERT_FALSE(design->getAllFileContents().empty());
+  ASSERT_TRUE(errors.getErrors().empty())
+      << "The fixture must parse and compile without Surelog errors";
+
+  auto& waivers = SL::Waiver::getWaivers();
+  auto waiver = waivers.end();
+  const SL::ErrorDefinition::ErrorType kErrorType = verihogg_lint::LintId{
+      verihogg_lint::LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION};
+  if (testCase.waive) {
+    ASSERT_FALSE(testCase.expectedLines.empty());
+    waiver = waivers.emplace(
+        kErrorType, SL::Waiver::WaiverData(kErrorType, inputFilename,
+                                           testCase.expectedLines.front(), ""));
+  }
+  for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
+    CheckNonblockingAssignmentInFunction(fileContent, &errors, &symbols);
+  }
+  if (waiver != waivers.end()) {
+    waivers.erase(waiver);
+  }
+
+  EXPECT_EQ(errors.getErrorStats().nbError,
+            testCase.waive ? 0 : testCase.expectedLines.size());
+
+  const auto& diagnostics = errors.getErrors();
+  ASSERT_EQ(diagnostics.size(), testCase.expectedLines.size());
+  std::vector<unsigned> actualLines;
+  for (const auto& diagnostic : diagnostics) {
+    EXPECT_EQ(diagnostic.getType(), kErrorType);
+    ASSERT_EQ(diagnostic.getLocations().size(), 1U);
+    const auto& location = diagnostic.getLocations().front();
+    actualLines.push_back(location.m_line);
+    EXPECT_GT(location.m_column, 0U);
+    EXPECT_EQ(std::filesystem::path{SL::FileSystem::getInstance()->toPath(
+                  location.m_fileId)},
+              inputPath);
+  }
+  std::ranges::sort(actualLines);
+  EXPECT_EQ(actualLines, testCase.expectedLines);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    AssignmentStatements, NonblockingAssignmentInFunctionTest,
+    ::testing::Values(AssignmentCase{"direct.sv", {5}},
+                      AssignmentCase{"blocking.sv", {}},
+                      AssignmentCase{"nested.sv", {7, 11}},
+                      AssignmentCase{"comparison.sv", {}},
+                      AssignmentCase{"outside_functions.sv", {}},
+                      AssignmentCase{"multiple.sv", {5, 6, 7}},
+                      AssignmentCase{"scopes.sv", {4, 11, 18}},
+                      AssignmentCase{"extern_method.sv", {7}},
+                      AssignmentCase{"constructor.sv", {4}},
+                      AssignmentCase{"direct.sv", {5}, true}),
+    [](const ::testing::TestParamInfo<AssignmentCase>& testInfo) {
+      return std::filesystem::path{testInfo.param.filename}.stem().string() +
+             (testInfo.param.waive ? "_waived" : "");
+    });
+
+}  // namespace

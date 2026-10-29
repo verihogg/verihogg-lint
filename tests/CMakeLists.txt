@@ -210,3 +210,11 @@ target_include_directories(checker_checks_test
 
 gtest_discover_tests(cli_test)
 gtest_discover_tests(checker_checks_test)
+
+add_executable(assignment_statements_checks_test assignment_statements_checks_test.cpp)
+target_link_libraries(assignment_statements_checks_test PRIVATE verihoggLintLib gtest gtest_main ${GTEST_LIBRARY})
+target_include_directories(assignment_statements_checks_test PRIVATE ${SURELOG_INCLUDE_DIR} ${GTEST_INCLUDE_DIR})
+target_compile_definitions(assignment_statements_checks_test PRIVATE
+  VERIHOGG_TEST_ASSIGNMENT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/AssignmentStatements"
+)
+gtest_discover_tests(assignment_statements_checks_test)
