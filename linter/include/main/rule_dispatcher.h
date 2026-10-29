@@ -72,6 +72,7 @@
 #include "rules/multiple_bins.h"
 #include "rules/multiple_dot_star_connection.h"
 #include "rules/nof_parameter_override.h"
+#include "rules/nonblocking_assignment_in_function.h"
 #include "rules/parameter_dynamic_array.h"
 #include "rules/parameter_override.h"
 #include "rules/prototype_return_data_type.h"
@@ -136,6 +137,9 @@ struct UhdmRule {
 };
 
 const auto allRules = std::to_array<Rule>({
+    {.idName = "NONBLOCKING_ASSIGNMENT_IN_FUNCTION",
+     .description = "Non-blocking assignments are not allowed in functions",
+     .check = CheckNonblockingAssignmentInFunction},
     {.idName = "ASSIGNMENT_PATTERN_CONTEXT",
      .description =
          "Assignment pattern not allowed outside assignment-like context",

@@ -142,6 +142,7 @@ enable_testing()
 add_subdirectory(tests)
 
 set(LINTER_SRC
+    linter/src/rules/nonblocking_assignment_in_function.cpp
     linter/src/main/cli.cpp
     linter/src/utils/ast_utils.cpp
     linter/src/utils/uvm_path.cpp
