@@ -218,3 +218,14 @@ target_compile_definitions(assignment_statements_checks_test PRIVATE
   VERIHOGG_TEST_ASSIGNMENT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/AssignmentStatements"
 )
 gtest_discover_tests(assignment_statements_checks_test)
+
+foreach(cli_case IN ITEMS default_violation selected_violation selected_clean disabled)
+  add_test(NAME AssignmentStatements.CLI.${cli_case}
+    COMMAND ${CMAKE_COMMAND}
+      "-DLINTER_BINARY=$<TARGET_FILE:verihogg-lint>"
+      "-DFIXTURE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/AssignmentStatements"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/assignment_cli/${cli_case}"
+      "-DCLI_CASE=${cli_case}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/assignment_statements_cli_test.cmake"
+  )
+endforeach()

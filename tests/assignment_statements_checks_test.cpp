@@ -26,6 +26,7 @@ struct AssignmentCase {
   std::string filename;
   std::vector<unsigned> expectedLines;
   bool waive = false;
+  std::vector<unsigned> expectedColumns;
 };
 
 class NonblockingAssignmentInFunctionTest
@@ -81,11 +82,13 @@ TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
   const auto& diagnostics = errors.getErrors();
   ASSERT_EQ(diagnostics.size(), testCase.expectedLines.size());
   std::vector<unsigned> actualLines;
+  std::vector<unsigned> actualColumns;
   for (const auto& diagnostic : diagnostics) {
     EXPECT_EQ(diagnostic.getType(), kErrorType);
     ASSERT_EQ(diagnostic.getLocations().size(), 1U);
     const auto& location = diagnostic.getLocations().front();
     actualLines.push_back(location.m_line);
+    actualColumns.push_back(location.m_column);
     EXPECT_GT(location.m_column, 0U);
     EXPECT_EQ(std::filesystem::path{SL::FileSystem::getInstance()->toPath(
                   location.m_fileId)},
@@ -93,11 +96,16 @@ TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
   }
   std::ranges::sort(actualLines);
   EXPECT_EQ(actualLines, testCase.expectedLines);
+  if (!testCase.expectedColumns.empty()) {
+    std::ranges::sort(actualColumns);
+    EXPECT_EQ(actualColumns, testCase.expectedColumns);
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(
     AssignmentStatements, NonblockingAssignmentInFunctionTest,
-    ::testing::Values(AssignmentCase{"direct.sv", {5}},
+    ::testing::Values(AssignmentCase{"direct.sv", {5}, false, {5}},
+                      AssignmentCase{"same_line.sv", {4, 4}, false, {5, 17}},
                       AssignmentCase{"blocking.sv", {}},
                       AssignmentCase{"nested.sv", {7, 11}},
                       AssignmentCase{"comparison.sv", {}},

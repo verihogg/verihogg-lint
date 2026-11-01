@@ -82,9 +82,14 @@ auto BuildSetOfSelectedRules(const std::filesystem::path& configFile)
   if (!checks.IsDefined() || !checks.IsSequence()) {
     return BuildSetOfAllSelectedRules();
   }
+  const auto allRules = BuildSetOfAllSelectedRules();
   for (auto& check : checks) {
     const auto name = check.as<std::string_view>();
-    set.insert(name);
+    if (const auto selectedRule = allRules.find(name);
+        selectedRule != allRules.end()) {
+      // Keep views of registered names, not strings owned by the local YAML.
+      set.insert(*selectedRule);
+    }
   }
   return set;
 }
