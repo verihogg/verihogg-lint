@@ -89,6 +89,7 @@ enum LintIdEnum : uint16_t {
   LINT_UNDECLARED_CHECKER,
   LINT_ILLEGAL_CHECKER_INSTANCE,
   LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION,
+  LINT_ALWAYS_ASSIGNMENT_KIND,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -118,6 +119,7 @@ struct LintRuleInfo {
 };
 
 inline constexpr std::array kLintRules = {
+    LintRuleInfo{.type = LINT_ALWAYS_ASSIGNMENT_KIND, .text = "%s"},
     LintRuleInfo{
         .type = LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION,
         .text = "Non-blocking assignments are not allowed in functions"},

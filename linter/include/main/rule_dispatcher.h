@@ -15,6 +15,7 @@
 #include "fix/source_manager.h"
 #include "main/lint_diagnostics.h"
 #include "main/lint_rules.h"
+#include "rules/always_assignment_kind.h"
 #include "rules/assignment_pattern.h"
 #include "rules/assignment_pattern_context.h"
 #include "rules/assignment_pattern_values.h"
@@ -137,6 +138,10 @@ struct UhdmRule {
 };
 
 const auto allRules = std::to_array<Rule>({
+    {.idName = "ALWAYS_ASSIGNMENT_KIND",
+     .description = "Require non-blocking assignments in always_ff and "
+                    "blocking assignments in always_comb",
+     .check = CheckAlwaysAssignmentKind},
     {.idName = "NONBLOCKING_ASSIGNMENT_IN_FUNCTION",
      .description = "Non-blocking assignments are not allowed in functions",
      .check = CheckNonblockingAssignmentInFunction},
