@@ -87,7 +87,8 @@ auto BuildSetOfSelectedRules(const std::filesystem::path& configFile)
     const auto name = check.as<std::string_view>();
     if (const auto selectedRule = allRules.find(name);
         selectedRule != allRules.end()) {
-      // Keep views of registered names, not strings owned by the local YAML.
+      // YAML is local to this function. Store views of registered rule names so
+      // they remain valid after the YAML node is destroyed.
       set.insert(*selectedRule);
     }
   }
