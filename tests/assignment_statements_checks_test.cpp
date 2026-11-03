@@ -12,9 +12,11 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "main/lint_rules.h"
+#include "rules/always_assignment_kind.h"
 #include "rules/nonblocking_assignment_in_function.h"
 #include "utils/init.h"
 
@@ -27,7 +29,22 @@ struct AssignmentCase {
   std::vector<unsigned> expectedLines;
   bool waive = false;
   std::vector<unsigned> expectedColumns;
+  decltype(&CheckNonblockingAssignmentInFunction) check =
+      CheckNonblockingAssignmentInFunction;
+  verihogg_lint::LintIdEnum diagnostic =
+      verihogg_lint::LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION;
 };
+
+auto AlwaysCase(const std::string& filename, std::vector<unsigned> lines,
+                std::vector<unsigned> columns, bool waive = false)
+    -> AssignmentCase {
+  return {"AlwaysKind/" + filename,
+          std::move(lines),
+          waive,
+          std::move(columns),
+          CheckAlwaysAssignmentKind,
+          verihogg_lint::LINT_ALWAYS_ASSIGNMENT_KIND};
+}
 
 class NonblockingAssignmentInFunctionTest
     : public ::testing::TestWithParam<AssignmentCase> {};
@@ -61,8 +78,8 @@ TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
 
   auto& waivers = SL::Waiver::getWaivers();
   auto waiver = waivers.end();
-  const SL::ErrorDefinition::ErrorType kErrorType = verihogg_lint::LintId{
-      verihogg_lint::LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION};
+  const SL::ErrorDefinition::ErrorType kErrorType =
+      verihogg_lint::LintId{testCase.diagnostic};
   if (testCase.waive) {
     ASSERT_FALSE(testCase.expectedLines.empty());
     waiver = waivers.emplace(
@@ -70,7 +87,7 @@ TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
                                            testCase.expectedLines.front(), ""));
   }
   for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
-    CheckNonblockingAssignmentInFunction(fileContent, &errors, &symbols);
+    testCase.check(fileContent, &errors, &symbols);
   }
   if (waiver != waivers.end()) {
     waivers.erase(waiver);
@@ -104,19 +121,27 @@ TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
 
 INSTANTIATE_TEST_SUITE_P(
     AssignmentStatements, NonblockingAssignmentInFunctionTest,
-    ::testing::Values(AssignmentCase{"direct.sv", {5}, false, {5}},
-                      AssignmentCase{"same_line.sv", {4, 4}, false, {5, 17}},
-                      AssignmentCase{"blocking.sv", {}},
-                      AssignmentCase{"nested.sv", {7, 11}},
-                      AssignmentCase{"comparison.sv", {}},
-                      AssignmentCase{"outside_functions.sv", {}},
-                      AssignmentCase{"multiple.sv", {5, 6, 7}},
-                      AssignmentCase{"scopes.sv", {4, 11, 18}},
-                      AssignmentCase{"extern_method.sv", {7}},
-                      AssignmentCase{"constructor.sv", {4}},
-                      AssignmentCase{"direct.sv", {5}, true}),
+    ::testing::Values(
+        AssignmentCase{"direct.sv", {5}, false, {5}},
+        AssignmentCase{"same_line.sv", {4, 4}, false, {5, 17}},
+        AssignmentCase{"blocking.sv", {}}, AssignmentCase{"nested.sv", {7, 11}},
+        AssignmentCase{"comparison.sv", {}},
+        AssignmentCase{"outside_functions.sv", {}},
+        AssignmentCase{"multiple.sv", {5, 6, 7}},
+        AssignmentCase{"scopes.sv", {4, 11, 18}},
+        AssignmentCase{"extern_method.sv", {7}},
+        AssignmentCase{"constructor.sv", {4}},
+        AssignmentCase{"direct.sv", {5}, true},
+        AlwaysCase("ff_bad.sv", {4}, {5}), AlwaysCase("comb_bad.sv", {4}, {5}),
+        AlwaysCase("clean.sv", {}, {}), AlwaysCase("outside.sv", {}, {}),
+        AlwaysCase("compound.sv", {4}, {5}),
+        AlwaysCase("nested.sv", {5, 8, 10, 17, 19, 19}, {5, 7, 7, 11, 12, 13}),
+        AlwaysCase("ff_bad.sv", {4}, {5}, true),
+        AlwaysCase("comb_bad.sv", {4}, {5}, true)),
     [](const ::testing::TestParamInfo<AssignmentCase>& testInfo) {
-      return std::filesystem::path{testInfo.param.filename}.stem().string() +
+      return (testInfo.param.check == CheckAlwaysAssignmentKind ? "always_"
+                                                                : "") +
+             std::filesystem::path{testInfo.param.filename}.stem().string() +
              (testInfo.param.waive ? "_waived" : "");
     });
 

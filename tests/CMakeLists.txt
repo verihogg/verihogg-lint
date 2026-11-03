@@ -219,7 +219,8 @@ target_compile_definitions(assignment_statements_checks_test PRIVATE
 )
 gtest_discover_tests(assignment_statements_checks_test)
 
-foreach(cli_case IN ITEMS default_violation selected_violation selected_clean disabled)
+foreach(cli_case IN ITEMS default_violation selected_violation selected_clean disabled
+    always_ff always_comb always_clean always_disabled)
   add_test(NAME AssignmentStatements.CLI.${cli_case}
     COMMAND ${CMAKE_COMMAND}
       "-DLINTER_BINARY=$<TARGET_FILE:verihogg-lint>"
