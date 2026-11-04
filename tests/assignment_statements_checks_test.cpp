@@ -24,13 +24,15 @@ namespace SL = SURELOG;
 
 namespace {
 
+using AssignmentCheck = void (*)(const SL::FileContent*, SL::ErrorContainer*,
+                                 SL::SymbolTable*);
+
 struct AssignmentCase {
   std::string filename;
   std::vector<unsigned> expectedLines;
   bool waive = false;
   std::vector<unsigned> expectedColumns;
-  decltype(&CheckNonblockingAssignmentInFunction) check =
-      CheckNonblockingAssignmentInFunction;
+  AssignmentCheck check = CheckNonblockingAssignmentInFunction;
   verihogg_lint::LintIdEnum diagnostic =
       verihogg_lint::LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION;
 };
@@ -46,10 +48,10 @@ auto AlwaysCase(const std::string& filename, std::vector<unsigned> lines,
           verihogg_lint::LINT_ALWAYS_ASSIGNMENT_KIND};
 }
 
-class NonblockingAssignmentInFunctionTest
+class AssignmentStatementsTest
     : public ::testing::TestWithParam<AssignmentCase> {};
 
-TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
+TEST_P(AssignmentStatementsTest, ReportsEachViolationAtItsLocation) {
   const auto& testCase = GetParam();
   const std::filesystem::path inputPath =
       std::filesystem::path{VERIHOGG_TEST_ASSIGNMENT_ROOT} / testCase.filename;
@@ -128,7 +130,7 @@ TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
 }
 
 INSTANTIATE_TEST_SUITE_P(
-    AssignmentStatements, NonblockingAssignmentInFunctionTest,
+    AssignmentStatements, AssignmentStatementsTest,
     ::testing::Values(
         AssignmentCase{"direct.sv", {5}, false, {5}},
         AssignmentCase{"same_line.sv", {4, 4}, false, {5, 17}},

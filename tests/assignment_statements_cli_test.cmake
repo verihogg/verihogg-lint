@@ -61,8 +61,8 @@ if(expect_diagnostic)
   if(NOT output MATCHES "${diagnostic_code}" OR
      NOT output MATCHES "${expected_location}" OR
      NOT output MATCHES "${diagnostic_text}")
-    message(FATAL_ERROR "Expected the function assignment diagnostic:\n${output}")
+    message(FATAL_ERROR "Expected the assignment diagnostic:\n${output}")
   endif()
 elseif(output MATCHES "${diagnostic_code}")
-  message(FATAL_ERROR "Unexpected function assignment diagnostic:\n${output}")
+  message(FATAL_ERROR "Unexpected assignment diagnostic:\n${output}")
 endif()
