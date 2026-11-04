@@ -99,13 +99,13 @@ TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
   const auto& diagnostics = errors.getErrors();
   ASSERT_EQ(diagnostics.size(), testCase.expectedLines.size());
   std::vector<unsigned> actualLines;
-  std::vector<unsigned> actualColumns;
+  std::vector<std::pair<unsigned, unsigned>> actualPositions;
   for (const auto& diagnostic : diagnostics) {
     EXPECT_EQ(diagnostic.getType(), kErrorType);
     ASSERT_EQ(diagnostic.getLocations().size(), 1U);
     const auto& location = diagnostic.getLocations().front();
     actualLines.push_back(location.m_line);
-    actualColumns.push_back(location.m_column);
+    actualPositions.emplace_back(location.m_line, location.m_column);
     EXPECT_GT(location.m_column, 0U);
     EXPECT_EQ(std::filesystem::path{SL::FileSystem::getInstance()->toPath(
                   location.m_fileId)},
@@ -114,8 +114,16 @@ TEST_P(NonblockingAssignmentInFunctionTest, ReportsEachViolationAtItsLocation) {
   std::ranges::sort(actualLines);
   EXPECT_EQ(actualLines, testCase.expectedLines);
   if (!testCase.expectedColumns.empty()) {
-    std::ranges::sort(actualColumns);
-    EXPECT_EQ(actualColumns, testCase.expectedColumns);
+    ASSERT_EQ(testCase.expectedLines.size(), testCase.expectedColumns.size());
+    std::vector<std::pair<unsigned, unsigned>> expectedPositions;
+    for (std::size_t index = 0; index < testCase.expectedLines.size();
+         ++index) {
+      expectedPositions.emplace_back(testCase.expectedLines.at(index),
+                                     testCase.expectedColumns.at(index));
+    }
+    std::ranges::sort(actualPositions);
+    std::ranges::sort(expectedPositions);
+    EXPECT_EQ(actualPositions, expectedPositions);
   }
 }
 
@@ -135,7 +143,7 @@ INSTANTIATE_TEST_SUITE_P(
         AlwaysCase("ff_bad.sv", {4}, {5}), AlwaysCase("comb_bad.sv", {4}, {5}),
         AlwaysCase("clean.sv", {}, {}), AlwaysCase("outside.sv", {}, {}),
         AlwaysCase("compound.sv", {4}, {5}),
-        AlwaysCase("nested.sv", {5, 8, 10, 17, 19, 19}, {5, 7, 7, 11, 12, 13}),
+        AlwaysCase("nested.sv", {5, 8, 10, 17, 19, 19}, {7, 12, 11, 7, 5, 13}),
         AlwaysCase("ff_bad.sv", {4}, {5}, true),
         AlwaysCase("comb_bad.sv", {4}, {5}, true)),
     [](const ::testing::TestParamInfo<AssignmentCase>& testInfo) {
