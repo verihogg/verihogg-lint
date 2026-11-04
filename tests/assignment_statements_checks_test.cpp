@@ -145,6 +145,7 @@ INSTANTIATE_TEST_SUITE_P(
         AlwaysCase("ff_bad.sv", {4}, {5}), AlwaysCase("comb_bad.sv", {4}, {5}),
         AlwaysCase("clean.sv", {}, {}), AlwaysCase("outside.sv", {}, {}),
         AlwaysCase("compound.sv", {4}, {5}),
+        AlwaysCase("task_context.sv", {8}, {5}),
         AlwaysCase("nested.sv", {5, 8, 10, 17, 19, 19}, {7, 12, 11, 7, 5, 13}),
         AlwaysCase("ff_bad.sv", {4}, {5}, true),
         AlwaysCase("comb_bad.sv", {4}, {5}, true)),
