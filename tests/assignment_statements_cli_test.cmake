@@ -46,7 +46,7 @@ elseif(CLI_CASE STREQUAL "disabled" OR CLI_CASE STREQUAL "always_disabled" OR CL
   set(expect_diagnostic FALSE)
 endif()
 
-if(NOT CLI_CASE STREQUAL "default_violation")
+if(NOT CLI_CASE STREQUAL "default_violation" AND NOT CLI_CASE STREQUAL "self_default")
   set(config_file "${WORK_DIR}/checks.yaml")
   if(CLI_CASE STREQUAL "disabled" OR CLI_CASE STREQUAL "always_disabled" OR CLI_CASE STREQUAL "self_disabled")
     file(WRITE "${config_file}" "Checks: []\n")
@@ -65,6 +65,9 @@ execute_process(
   TIMEOUT 30
 )
 set(output "${standard_output}\n${standard_error}")
+if(CLI_CASE STREQUAL "self_default" AND NOT output MATCHES "No config file")
+  message(FATAL_ERROR "The default-selection scenario requires no inherited .verihogg-lint configuration:\n${output}")
+endif()
 if(NOT "${actual_exit}" STREQUAL "${expected_exit}")
   message(FATAL_ERROR "Expected exit ${expected_exit}, got ${actual_exit}:\n${output}")
 endif()
