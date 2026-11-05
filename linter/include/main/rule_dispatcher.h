@@ -81,6 +81,7 @@
 #include "rules/scalar_assignment_pattern.h"
 #include "rules/select_in_event_control.h"
 #include "rules/select_in_weight.h"
+#include "rules/self_assignment.h"
 #include "rules/system_function_arguments.h"
 #include "rules/target_unpacked_array_concatenation.h"
 #include "rules/task_implemention_scope.h"
@@ -138,6 +139,9 @@ struct UhdmRule {
 };
 
 const auto allRules = std::to_array<Rule>({
+    {.idName = "SELF_ASSIGNMENT",
+     .description = "Do not assign a variable to itself",
+     .check = CheckSelfAssignment},
     {.idName = "ALWAYS_ASSIGNMENT_KIND",
      .description = "Require non-blocking assignments in always_ff and "
                     "blocking assignments in always_comb",

@@ -90,6 +90,7 @@ enum LintIdEnum : uint16_t {
   LINT_ILLEGAL_CHECKER_INSTANCE,
   LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION,
   LINT_ALWAYS_ASSIGNMENT_KIND,
+  LINT_SELF_ASSIGNMENT,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -119,6 +120,8 @@ struct LintRuleInfo {
 };
 
 inline constexpr std::array kLintRules = {
+    LintRuleInfo{.type = LINT_SELF_ASSIGNMENT,
+                 .text = "Do not assign a variable to itself"},
     LintRuleInfo{.type = LINT_ALWAYS_ASSIGNMENT_KIND, .text = "%s"},
     LintRuleInfo{
         .type = LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION,

@@ -142,6 +142,7 @@ enable_testing()
 add_subdirectory(tests)
 
 set(LINTER_SRC
+    linter/src/rules/self_assignment.cpp
     linter/src/rules/always_assignment_kind.cpp
     linter/src/rules/nonblocking_assignment_in_function.cpp
     linter/src/main/cli.cpp
