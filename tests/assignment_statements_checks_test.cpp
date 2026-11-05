@@ -165,6 +165,7 @@ INSTANTIATE_TEST_SUITE_P(
         SelfCase("direct.sv", {4, 5, 6}, {5, 5, 5}),
         SelfCase("selectors.sv", {6, 7, 8}, {5, 5, 5}),
         SelfCase("variable_indices.sv", {7, 8, 16}, {5, 5, 7}),
+        SelfCase("compound_references.sv", {5, 8}, {5, 5}),
         SelfCase("nested.sv", {5, 8, 10, 14, 14}, {7, 12, 11, 5, 12}),
         SelfCase("clean.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}),
         SelfCase("delayed.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}, true)),

@@ -137,6 +137,7 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
   switch (kType) {
     case SL::VObjectType::paVariable_lvalue:
     case SL::VObjectType::paPs_or_hierarchical_identifier:
+    case SL::VObjectType::paHierarchical_identifier:
     case SL::VObjectType::paExpression:
     case SL::VObjectType::paConstant_expression:
     case SL::VObjectType::paPrimary:
@@ -151,16 +152,21 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
   }
   for (auto child = fileContent->Child(node); child;
        child = fileContent->Sibling(child)) {
-    if (kType == SL::VObjectType::paBit_select) {
-      path.emplace_back(kType, "[", SL::InvalidNodeId);
+    // An index before a member name is a direct constant-expression child,
+    // whereas trailing indices are children of Bit_select.
+    const bool kIsIndex =
+        kType == SL::VObjectType::paBit_select ||
+        ((kType == SL::VObjectType::paHierarchical_identifier ||
+          kType == SL::VObjectType::paComplex_func_call) &&
+         fileContent->Type(child) == SL::VObjectType::paConstant_expression);
+    if (kIsIndex) {
+      path.emplace_back(SL::VObjectType::paBit_select, "[", SL::InvalidNodeId);
     }
-    if (!AppendReference(
-            fileContent, child, path,
-            insideIndex || kType == SL::VObjectType::paBit_select)) {
+    if (!AppendReference(fileContent, child, path, insideIndex || kIsIndex)) {
       return false;
     }
-    if (kType == SL::VObjectType::paBit_select) {
-      path.emplace_back(kType, "]", SL::InvalidNodeId);
+    if (kIsIndex) {
+      path.emplace_back(SL::VObjectType::paBit_select, "]", SL::InvalidNodeId);
     }
   }
   return true;
