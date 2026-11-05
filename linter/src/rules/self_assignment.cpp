@@ -4,7 +4,7 @@
 #include <Surelog/SourceCompile/VObjectTypes.h>
 
 #include <string_view>
-#include <utility>
+#include <tuple>
 #include <vector>
 
 #include "main/lint_rules.h"
@@ -13,7 +13,95 @@
 namespace SL = SURELOG;
 
 namespace {
-using ReferencePath = std::vector<std::pair<SL::VObjectType, std::string_view>>;
+using ReferencePath =
+    std::vector<std::tuple<SL::VObjectType, std::string_view, SL::NodeId>>;
+
+// Deliberately limit index lookup to procedural blocks and their module.
+// Other scopes require bindings that are not available on these syntax nodes.
+auto FindIndexScope(const SL::FileContent* fileContent, SL::NodeId node)
+    -> SL::NodeId {
+  for (auto parent = fileContent->Parent(node); parent;
+       parent = fileContent->Parent(parent)) {
+    switch (fileContent->Type(parent)) {
+      case SL::VObjectType::paSeq_block:
+      case SL::VObjectType::paModule_declaration:
+        return parent;
+      case SL::VObjectType::paFunction_declaration:
+      case SL::VObjectType::paTask_declaration:
+      case SL::VObjectType::paClass_declaration:
+      case SL::VObjectType::paLoop_statement:
+      case SL::VObjectType::paPar_block:
+      case SL::VObjectType::paGenerate_region:
+      case SL::VObjectType::paGenerate_begin_end_block:
+      case SL::VObjectType::paInterface_declaration:
+      case SL::VObjectType::paProgram_declaration:
+        return SL::InvalidNodeId;
+      default:
+        break;
+    }
+  }
+  return SL::InvalidNodeId;
+}
+
+auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
+    -> SL::NodeId {
+  const auto kName = fileContent->SymName(node);
+  for (auto scope = FindIndexScope(fileContent, node); scope;
+       scope = FindIndexScope(fileContent, scope)) {
+    const SL::VObjectTypeUnorderedSet otherNames = {
+        SL::VObjectType::paParam_assignment,
+        SL::VObjectType::paEnum_name_declaration};
+    for (const auto declaration :
+         fileContent->sl_collect_all(scope, otherNames)) {
+      const auto kDeclaredName = fileContent->Child(declaration);
+      if (FindIndexScope(fileContent, declaration) == scope && kDeclaredName &&
+          fileContent->SymName(kDeclaredName) == kName) {
+        return SL::InvalidNodeId;
+      }
+    }
+    for (const auto declaration : fileContent->sl_collect_all(
+             scope, SL::VObjectType::paVariable_declaration)) {
+      if (FindIndexScope(fileContent, declaration) != scope) {
+        continue;
+      }
+      bool isDirectDeclaration = true;
+      for (auto parent = fileContent->Parent(declaration); parent != scope;
+           parent = fileContent->Parent(parent)) {
+        switch (fileContent->Type(parent)) {
+          case SL::VObjectType::paData_declaration:
+          case SL::VObjectType::paBlock_item_declaration:
+          case SL::VObjectType::paPackage_or_generate_item_declaration:
+          case SL::VObjectType::paModule_or_generate_item_declaration:
+          case SL::VObjectType::paModule_common_item:
+          case SL::VObjectType::paModule_or_generate_item:
+          case SL::VObjectType::paNon_port_module_item:
+            continue;
+          default:
+            isDirectDeclaration = false;
+        }
+        break;
+      }
+      if (!isDirectDeclaration) {
+        continue;
+      }
+      for (auto child = fileContent->Child(declaration); child;
+           child = fileContent->Sibling(child)) {
+        if (fileContent->Type(child) !=
+            SL::VObjectType::paList_of_variable_decl_assignments) {
+          continue;
+        }
+        for (auto variable = fileContent->Child(child); variable;
+             variable = fileContent->Sibling(variable)) {
+          const auto kVariableName = fileContent->Child(variable);
+          if (kVariableName && fileContent->SymName(kVariableName) == kName) {
+            return kVariableName;
+          }
+        }
+      }
+    }
+  }
+  return SL::InvalidNodeId;
+}
 
 // Accept only direct references and side-effect-free, simple selectors.
 // Wrapper nodes differ between lvalues and expressions; index boundaries
@@ -30,12 +118,20 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
   }
   if (kType == SL::VObjectType::slStringConst ||
       kType == SL::VObjectType::slIntConst) {
-    // A bare name in an index can denote a no-argument function call.
-    // Without binding information, only integer literal indices are safe.
-    if (insideIndex && kType != SL::VObjectType::slIntConst) {
-      return false;
+    auto declaration = SL::InvalidNodeId;
+    if (insideIndex && kType == SL::VObjectType::slStringConst) {
+      // A bare name may also be a no-argument function call. Require a
+      // visible variable declaration and compare its identity, not just text.
+      if (fileContent->Type(fileContent->Parent(node)) !=
+          SL::VObjectType::paPrimary_literal) {
+        return false;
+      }
+      declaration = FindIndexDeclaration(fileContent, node);
+      if (!declaration) {
+        return false;
+      }
     }
-    path.emplace_back(kType, fileContent->SymName(node));
+    path.emplace_back(kType, fileContent->SymName(node), declaration);
     return true;
   }
   switch (kType) {
@@ -56,7 +152,7 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
   for (auto child = fileContent->Child(node); child;
        child = fileContent->Sibling(child)) {
     if (kType == SL::VObjectType::paBit_select) {
-      path.emplace_back(kType, "[");
+      path.emplace_back(kType, "[", SL::InvalidNodeId);
     }
     if (!AppendReference(
             fileContent, child, path,
@@ -64,7 +160,7 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
       return false;
     }
     if (kType == SL::VObjectType::paBit_select) {
-      path.emplace_back(kType, "]");
+      path.emplace_back(kType, "]", SL::InvalidNodeId);
     }
   }
   return true;
