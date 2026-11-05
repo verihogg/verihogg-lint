@@ -18,6 +18,7 @@
 #include "main/lint_rules.h"
 #include "rules/always_assignment_kind.h"
 #include "rules/nonblocking_assignment_in_function.h"
+#include "rules/self_assignment.h"
 #include "utils/init.h"
 
 namespace SL = SURELOG;
@@ -46,6 +47,17 @@ auto AlwaysCase(const std::string& filename, std::vector<unsigned> lines,
           std::move(columns),
           CheckAlwaysAssignmentKind,
           verihogg_lint::LINT_ALWAYS_ASSIGNMENT_KIND};
+}
+
+auto SelfCase(const std::string& filename, std::vector<unsigned> lines,
+              std::vector<unsigned> columns, bool waive = false)
+    -> AssignmentCase {
+  return {"SelfAssignment/" + filename,
+          std::move(lines),
+          waive,
+          std::move(columns),
+          CheckSelfAssignment,
+          verihogg_lint::LINT_SELF_ASSIGNMENT};
 }
 
 class AssignmentStatementsTest
@@ -118,6 +130,7 @@ TEST_P(AssignmentStatementsTest, ReportsEachViolationAtItsLocation) {
   if (!testCase.expectedColumns.empty()) {
     ASSERT_EQ(testCase.expectedLines.size(), testCase.expectedColumns.size());
     std::vector<std::pair<unsigned, unsigned>> expectedPositions;
+    expectedPositions.reserve(testCase.expectedLines.size());
     for (std::size_t index = 0; index < testCase.expectedLines.size();
          ++index) {
       expectedPositions.emplace_back(testCase.expectedLines.at(index),
@@ -148,10 +161,16 @@ INSTANTIATE_TEST_SUITE_P(
         AlwaysCase("task_context.sv", {8}, {5}),
         AlwaysCase("nested.sv", {5, 8, 10, 17, 19, 19}, {7, 12, 11, 7, 5, 13}),
         AlwaysCase("ff_bad.sv", {4}, {5}, true),
-        AlwaysCase("comb_bad.sv", {4}, {5}, true)),
+        AlwaysCase("comb_bad.sv", {4}, {5}, true),
+        SelfCase("direct.sv", {4, 5, 6}, {5, 5, 5}),
+        SelfCase("selectors.sv", {7, 8}, {5, 5}),
+        SelfCase("nested.sv", {5, 8, 10, 14, 14}, {7, 12, 11, 5, 12}),
+        SelfCase("clean.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}),
+        SelfCase("delayed.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}, true)),
     [](const ::testing::TestParamInfo<AssignmentCase>& testInfo) {
-      return (testInfo.param.check == CheckAlwaysAssignmentKind ? "always_"
-                                                                : "") +
+      return (testInfo.param.check == CheckSelfAssignment         ? "self_"
+              : testInfo.param.check == CheckAlwaysAssignmentKind ? "always_"
+                                                                  : "") +
              std::filesystem::path{testInfo.param.filename}.stem().string() +
              (testInfo.param.waive ? "_waived" : "");
     });
