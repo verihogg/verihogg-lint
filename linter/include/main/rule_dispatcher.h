@@ -22,6 +22,7 @@
 #include "rules/class_variable_lifetime.h"
 #include "rules/concatenation_multiplier.h"
 #include "rules/constraint_implemention_scope.h"
+#include "rules/constructs_cross_file.h"
 #include "rules/covergroup_expression.h"
 #include "rules/coverpoint_expression_type.h"
 #include "rules/dpi_decl_string.h"
@@ -390,6 +391,9 @@ const auto globalRules = std::to_array<GlobalRule>({
     {.idName = "UNDECLARED_CHECKER",
      .description = "Checker is not declared",
      .check = CheckUndeclaredChecker},
+    {.idName = "CONSTRUCTS_CROSS_FILE",
+     .description = "Language constructs must start and end in the same file",
+     .check = CheckConstructsCrossFile},
 });
 
 constexpr size_t AllGlobalRulesSize = globalRules.size();
