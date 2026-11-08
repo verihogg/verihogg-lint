@@ -17,6 +17,7 @@
 
 #include "main/lint_rules.h"
 #include "rules/always_assignment_kind.h"
+#include "rules/duplicate_assignment_pattern_key.h"
 #include "rules/nonblocking_assignment_in_function.h"
 #include "rules/self_assignment.h"
 #include "utils/init.h"
@@ -58,6 +59,17 @@ auto SelfCase(const std::string& filename, std::vector<unsigned> lines,
           std::move(columns),
           CheckSelfAssignment,
           verihogg_lint::LINT_SELF_ASSIGNMENT};
+}
+
+auto DuplicateKeyCase(const std::string& filename, std::vector<unsigned> lines,
+                      std::vector<unsigned> columns, bool waive = false)
+    -> AssignmentCase {
+  return {"DuplicateKeys/" + filename,
+          std::move(lines),
+          waive,
+          std::move(columns),
+          CheckDuplicateAssignmentPatternKey,
+          verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY};
 }
 
 class AssignmentStatementsTest
@@ -168,9 +180,20 @@ INSTANTIATE_TEST_SUITE_P(
         SelfCase("compound_references.sv", {5, 8}, {5, 5}),
         SelfCase("nested.sv", {5, 8, 10, 14, 14}, {7, 12, 11, 5, 12}),
         SelfCase("clean.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}),
-        SelfCase("delayed.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}, true)),
+        SelfCase("delayed.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}, true),
+        DuplicateKeyCase("struct_bad.sv", {5, 6, 8}, {5, 5, 5}),
+        DuplicateKeyCase("array_bad.sv", {5, 6}, {5, 5}),
+        DuplicateKeyCase("clean.sv", {}, {}),
+        DuplicateKeyCase("nested_clean.sv", {}, {}),
+        DuplicateKeyCase("nested.sv", {5, 6}, {25, 5}),
+        DuplicateKeyCase("special_keys.sv", {4, 5}, {23, 28}),
+        DuplicateKeyCase("named_keys.sv", {7, 8, 9}, {29, 26, 33}),
+        DuplicateKeyCase("waiver.sv", {3}, {27}),
+        DuplicateKeyCase("waiver.sv", {3}, {27}, true)),
     [](const ::testing::TestParamInfo<AssignmentCase>& testInfo) {
-      return (testInfo.param.check == CheckSelfAssignment         ? "self_"
+      return (testInfo.param.check == CheckDuplicateAssignmentPatternKey
+                  ? "keys_"
+              : testInfo.param.check == CheckSelfAssignment       ? "self_"
               : testInfo.param.check == CheckAlwaysAssignmentKind ? "always_"
                                                                   : "") +
              std::filesystem::path{testInfo.param.filename}.stem().string() +
