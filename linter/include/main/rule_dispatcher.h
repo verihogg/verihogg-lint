@@ -26,6 +26,7 @@
 #include "rules/covergroup_expression.h"
 #include "rules/coverpoint_expression_type.h"
 #include "rules/dpi_decl_string.h"
+#include "rules/duplicate_assignment_pattern_key.h"
 #include "rules/duplicate_checker.h"
 #include "rules/duplicate_class.h"
 #include "rules/duplicate_constructor.h"
@@ -139,6 +140,9 @@ struct UhdmRule {
 };
 
 const auto allRules = std::to_array<Rule>({
+    {.idName = "DUPLICATE_ASSIGNMENT_PATTERN_KEY",
+     .description = "No duplicate structure/array assignment pattern keys",
+     .check = CheckDuplicateAssignmentPatternKey},
     {.idName = "SELF_ASSIGNMENT",
      .description = "Do not assign a variable to itself",
      .check = CheckSelfAssignment},

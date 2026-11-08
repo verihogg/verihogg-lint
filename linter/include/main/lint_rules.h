@@ -91,6 +91,7 @@ enum LintIdEnum : uint16_t {
   LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION,
   LINT_ALWAYS_ASSIGNMENT_KIND,
   LINT_SELF_ASSIGNMENT,
+  LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -120,6 +121,8 @@ struct LintRuleInfo {
 };
 
 inline constexpr std::array kLintRules = {
+    LintRuleInfo{.type = LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY,
+                 .text = "Duplicate structure/array assignment pattern key"},
     LintRuleInfo{.type = LINT_SELF_ASSIGNMENT,
                  .text = "Do not assign a variable to itself"},
     LintRuleInfo{.type = LINT_ALWAYS_ASSIGNMENT_KIND, .text = "%s"},
