@@ -141,6 +141,35 @@ auto ParseLiteral(std::string spelling) -> std::optional<IntegralValue> {
 }
 
 using LocalValues = std::map<std::string_view, IntegralValue>;
+using PackageValues = std::map<std::string_view, LocalValues>;
+
+auto FindPackageValue(const SL::FileContent* file, SL::NodeId scope,
+                      const PackageValues& packages) -> const IntegralValue* {
+  using enum SL::VObjectType;
+  const auto package = file->Child(scope);
+  const auto member = file->Sibling(scope);
+  if (!member) {
+    return nullptr;
+  }
+  const auto select = file->Sibling(member);
+  if (!package || file->Type(package) != slStringConst ||
+      file->Sibling(package) || file->Type(member) != slStringConst ||
+      !select || file->Type(select) != paConstant_select ||
+      file->Sibling(select)) {
+    return nullptr;
+  }
+  const auto bitSelect = file->Child(select);
+  if (!bitSelect || file->Type(bitSelect) != paConstant_bit_select ||
+      file->Child(bitSelect) || file->Sibling(bitSelect)) {
+    return nullptr;
+  }
+  const auto packageEntry = packages.find(file->SymName(package));
+  if (packageEntry == packages.end()) {
+    return nullptr;
+  }
+  const auto entry = packageEntry->second.find(file->SymName(member));
+  return entry == packageEntry->second.end() ? nullptr : &entry->second;
+}
 
 struct IntegralExpression {
   IntegralValue value;
@@ -150,7 +179,7 @@ struct IntegralExpression {
 };
 
 auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
-                   const LocalValues& values)
+                   const LocalValues& values, const PackageValues& packages)
     -> std::optional<IntegralExpression> {
   if (!node) {
     return {};
@@ -189,12 +218,19 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   }
   const auto second = file->Sibling(first);
   if (!second) {
-    return ParseIntegral(file, first, values);
+    return ParseIntegral(file, first, values, packages);
+  }
+  if (type == paConstant_primary && file->Type(first) == paPackage_scope) {
+    const auto* value = FindPackageValue(file, first, packages);
+    if (!value) {
+      return {};
+    }
+    return IntegralExpression{*value, slNoType, {}, value->bits.size()};
   }
   const auto third = file->Sibling(second);
   if (!third && (file->Type(first) == paUnary_Minus ||
                  file->Type(first) == paUnary_Plus)) {
-    auto operand = ParseIntegral(file, second, values);
+    auto operand = ParseIntegral(file, second, values, packages);
     if (!operand) {
       return {};
     }
@@ -210,8 +246,8 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   if (operation != paBinOp_Plus && operation != paBinOp_Minus) {
     return {};
   }
-  auto left = ParseIntegral(file, first, values);
-  auto right = ParseIntegral(file, third, values);
+  auto left = ParseIntegral(file, first, values, packages);
+  auto right = ParseIntegral(file, third, values, packages);
   if (!left || !right) {
     return {};
   }
@@ -256,9 +292,10 @@ auto EvaluateBits(const IntegralExpression& expression, size_t width,
 }
 
 auto EvaluateIntegral(const SL::FileContent* file, SL::NodeId node,
-                      const LocalValues& values, size_t contextWidth = 0)
+                      const LocalValues& values, size_t contextWidth = 0,
+                      const PackageValues& packages = {})
     -> std::optional<IntegralValue> {
-  const auto expression = ParseIntegral(file, node, values);
+  const auto expression = ParseIntegral(file, node, values, packages);
   if (!expression) {
     return {};
   }
@@ -517,38 +554,8 @@ auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
   return {};
 }
 
-// Resolve only uniquely declared module localparams with independent values.
-auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern)
-    -> LocalValues {
-  auto module = fileContent->Parent(pattern);
-  for (; module &&
-         fileContent->Type(module) != SL::VObjectType::paModule_declaration;
-       module = fileContent->Parent(module)) {
-    switch (fileContent->Type(module)) {
-      case SL::VObjectType::paFunction_declaration:
-      case SL::VObjectType::paTask_declaration:
-      case SL::VObjectType::paLoop_generate_construct:
-      case SL::VObjectType::paConditional_generate_construct:
-      case SL::VObjectType::paGenerate_region:
-      case SL::VObjectType::paGenerate_begin_end_block:
-      case SL::VObjectType::paClass_declaration:
-        return {};
-      default:
-        break;
-    }
-  }
-  if (!module ||
-      !fileContent
-           ->sl_collect_all(module, SL::VObjectType::paEnum_name_declaration)
-           .empty() ||
-      !fileContent->sl_collect_all(module, SL::VObjectType::paType_declaration)
-           .empty() ||
-      !fileContent
-           ->sl_collect_all(module,
-                            SL::VObjectType::paPackage_import_declaration)
-           .empty()) {
-    return {};
-  }
+auto DeclaredConstants(const SL::FileContent* fileContent, SL::NodeId module,
+                       const PackageValues& packages) -> LocalValues {
   std::set<std::string_view> declaredNames;
   std::map<std::string_view, std::pair<SL::NodeId, SL::NodeId>> definitions;
   const auto declarations =
@@ -574,6 +581,7 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern)
     for (parent = fileContent->Parent(parent); parent && parent != module;
          parent = fileContent->Parent(parent)) {
       switch (fileContent->Type(parent)) {
+        case SL::VObjectType::paPackage_item:
         case SL::VObjectType::paPackage_or_generate_item_declaration:
         case SL::VObjectType::paModule_or_generate_item_declaration:
         case SL::VObjectType::paModule_common_item:
@@ -604,7 +612,7 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern)
       const auto [expression, typeNode] = definition;
       const auto type = IntegralType(fileContent, typeNode);
       auto value = EvaluateIntegral(fileContent, expression, values,
-                                    type ? type->first : 0);
+                                    type ? type->first : 0, packages);
       if (!value) {
         continue;
       }
@@ -622,8 +630,72 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern)
   return values;
 }
 
+// Resolve only uniquely declared module localparams with independent values.
+auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
+                    const PackageValues& packages) -> LocalValues {
+  auto module = fileContent->Parent(pattern);
+  for (; module &&
+         fileContent->Type(module) != SL::VObjectType::paModule_declaration;
+       module = fileContent->Parent(module)) {
+    switch (fileContent->Type(module)) {
+      case SL::VObjectType::paFunction_declaration:
+      case SL::VObjectType::paTask_declaration:
+      case SL::VObjectType::paLoop_generate_construct:
+      case SL::VObjectType::paConditional_generate_construct:
+      case SL::VObjectType::paGenerate_region:
+      case SL::VObjectType::paGenerate_begin_end_block:
+      case SL::VObjectType::paClass_declaration:
+        return {};
+      default:
+        break;
+    }
+  }
+  if (!module ||
+      !fileContent
+           ->sl_collect_all(module, SL::VObjectType::paEnum_name_declaration)
+           .empty() ||
+      !fileContent->sl_collect_all(module, SL::VObjectType::paType_declaration)
+           .empty() ||
+      !fileContent
+           ->sl_collect_all(module,
+                            SL::VObjectType::paPackage_import_declaration)
+           .empty()) {
+    return {};
+  }
+  return DeclaredConstants(fileContent, module, packages);
+}
+
+auto FindPackageValues(std::span<const SL::FileContent* const> sourceFiles)
+    -> PackageValues {
+  using enum SL::VObjectType;
+  PackageValues packages;
+  for (const auto* file : sourceFiles) {
+    if (!file || !file->getRootNode()) {
+      continue;
+    }
+    for (const auto package :
+         file->sl_collect_all(file->getRootNode(), paPackage_declaration)) {
+      const auto keyword = file->Child(package);
+      const auto name = keyword ? file->Sibling(keyword) : SL::NodeId{};
+      if (!name || file->Type(name) != slStringConst) {
+        continue;
+      }
+      auto [entry, inserted] = packages.try_emplace(file->SymName(name));
+      if (inserted &&
+          file->sl_collect_all(package, paPackage_import_declaration).empty()) {
+        entry->second = DeclaredConstants(file, package, {});
+      } else {
+        // Do not choose between definitions with the same package name.
+        entry->second.clear();
+      }
+    }
+  }
+  return packages;
+}
+
 void CheckPatterns(const SL::FileContent* fileContent,
-                   PatternContexts& contexts, SL::ErrorContainer* errors,
+                   const PatternContexts& contexts,
+                   const PackageValues& packages, SL::ErrorContainer* errors,
                    SL::SymbolTable* symbols) {
   if (fileContent == nullptr || errors == nullptr || symbols == nullptr ||
       !fileContent->getRootNode()) {
@@ -636,8 +708,11 @@ void CheckPatterns(const SL::FileContent* fileContent,
     const auto index = ArrayIndex(fileContent, declaration, nested);
     const auto constants =
         index.isIntegralArray
-            ? LocalConstants(fileContent, assignmentPatternNode)
+            ? LocalConstants(fileContent, assignmentPatternNode, packages)
             : LocalValues{};
+    const PackageValues emptyPackages;
+    const auto& availablePackages =
+        index.isIntegralArray ? packages : emptyPackages;
     std::set<KeySignature> seenKeys;
     // Only direct children belong to this pattern; nested patterns are
     // checked separately by the outer traversal.
@@ -651,8 +726,9 @@ void CheckPatterns(const SL::FileContent* fileContent,
       }
       const auto key = fileContent->Child(patternKey);
       KeySignature signature;
-      if (const auto number = EvaluateIntegral(fileContent, key, constants,
-                                               index.width.value_or(0))) {
+      if (const auto number =
+              EvaluateIntegral(fileContent, key, constants,
+                               index.width.value_or(0), availablePackages)) {
         signature = NumericSignature(*number, index.width);
       } else {
         AppendKeySignature(fileContent, key, signature);
@@ -679,7 +755,8 @@ void CheckDuplicateAssignmentPatternKey(
   if (uhdmDesign != nullptr) {
     contexts.listenDesigns({uhdmDesign});
   }
+  const auto packages = FindPackageValues(sourceFiles);
   for (const auto* fileContent : sourceFiles) {
-    CheckPatterns(fileContent, contexts, errors, symbols);
+    CheckPatterns(fileContent, contexts, packages, errors, symbols);
   }
 }
