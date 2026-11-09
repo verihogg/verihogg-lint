@@ -1,5 +1,34 @@
 # Run the real CLI in a separate build directory for each CTest case.
 file(MAKE_DIRECTORY "${WORK_DIR}")
+if(CLI_CASE STREQUAL "keys_list_rules" OR CLI_CASE STREQUAL "keys_dump_config")
+  if(CLI_CASE STREQUAL "keys_list_rules")
+    set(flag --list-rules)
+    set(previous_entry "\n  SELF_ASSIGNMENT\n      Do not assign a variable to itself\n")
+    set(hybrid_entry "\n  DUPLICATE_ASSIGNMENT_PATTERN_KEY\n      No duplicate structure/array assignment pattern keys\n")
+  else()
+    set(flag --dump-config)
+    set(previous_entry "Checks:\n  - SELF_ASSIGNMENT\n")
+    set(hybrid_entry "  - DUPLICATE_ASSIGNMENT_PATTERN_KEY\n")
+  endif()
+  execute_process(
+    COMMAND "${LINTER_BINARY}" "${flag}"
+    WORKING_DIRECTORY "${WORK_DIR}"
+    RESULT_VARIABLE actual_exit
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE standard_error
+    TIMEOUT 30
+  )
+  string(REGEX MATCHALL "DUPLICATE_ASSIGNMENT_PATTERN_KEY" hybrid_entries "${output}")
+  list(LENGTH hybrid_entries hybrid_count)
+  string(FIND "${output}" "${previous_entry}" previous_position)
+  string(FIND "${output}" "${hybrid_entry}" hybrid_position)
+  if(NOT "${actual_exit}" STREQUAL "0" OR NOT hybrid_count EQUAL 1
+     OR previous_position LESS 0 OR hybrid_position LESS previous_position)
+    message(FATAL_ERROR "Unexpected ${flag} output (exit ${actual_exit}):\n${output}\n${standard_error}")
+  endif()
+  return()
+endif()
+
 set(input_file "${FIXTURE_ROOT}/direct.sv")
 set(expected_exit 2)
 set(expect_diagnostic TRUE)
