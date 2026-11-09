@@ -259,9 +259,9 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   }
   const auto operation = file->Type(second);
   if (operation != paBinOp_Plus && operation != paBinOp_Minus &&
-      operation != paBinOp_Mult && operation != paBinOp_Div &&
-      operation != paBinOp_Percent && !IsShift(operation) &&
-      !IsBitwise(operation)) {
+      operation != paBinOp_Mult && operation != paBinOp_MultMult &&
+      operation != paBinOp_Div && operation != paBinOp_Percent &&
+      !IsShift(operation) && !IsBitwise(operation)) {
     return {};
   }
   auto left = ParseIntegral(file, first, values, packages);
@@ -269,12 +269,14 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   if (!left || !right) {
     return {};
   }
-  const bool shift = IsShift(operation);
+  const bool selfDeterminedRight =
+      IsShift(operation) || operation == paBinOp_MultMult;
   IntegralExpression expression{
-      {{}, left->value.isSigned && (shift || right->value.isSigned)},
+      {{},
+       left->value.isSigned && (selfDeterminedRight || right->value.isSigned)},
       operation,
       {},
-      shift ? left->width : std::max(left->width, right->width)};
+      selfDeterminedRight ? left->width : std::max(left->width, right->width)};
   expression.operands.reserve(2);
   expression.operands.push_back(std::move(*left));
   expression.operands.push_back(std::move(*right));
@@ -292,6 +294,64 @@ void AddBits(std::string& bits, std::string_view right, size_t offset = 0) {
 }
 
 constexpr size_t kMaximumQuadraticWidth = 4096;
+
+// Multiplication is commutative.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+auto MultiplyBits(std::string_view left, std::string_view right)
+    -> std::string {
+  const auto width = left.size();
+  if (width > kMaximumQuadraticWidth) {
+    return {};
+  }
+  std::string product(width, '0');
+  for (size_t offset = 0; offset < width; ++offset) {
+    if (right.at(offset) == '1') {
+      AddBits(product, left, offset);
+    }
+  }
+  return product;
+}
+
+auto PowerBits(std::string base, const IntegralValue& exponent, bool isSigned)
+    -> std::string {
+  const auto width = base.size();
+  std::string result(width, '0');
+  const auto highestBit = exponent.bits.find_last_of('1');
+  if (highestBit == std::string::npos) {
+    result.front() = '1';
+    return result;
+  }
+  if (exponent.isSigned && exponent.bits.back() == '1') {
+    if (base.find('1') == std::string::npos) {
+      return {};  // Zero raised to a negative exponent is unknown.
+    }
+    if (isSigned && base.find('0') == std::string::npos) {
+      if (exponent.bits.front() == '1') {
+        return base;
+      }
+      result.front() = '1';
+    } else if (base.front() == '1' && base.find_last_of('1') == 0) {
+      result.front() = '1';
+    }
+    return result;
+  }
+  // Bound total work, not just result width, before repeated squaring.
+  constexpr size_t kPowerWorkBudget = size_t{32} * 1024 * 1024;
+  if (width > kMaximumQuadraticWidth ||
+      highestBit + 1 > kPowerWorkBudget / width / width / 2) {
+    return {};
+  }
+  result.front() = '1';
+  for (size_t bit = 0; bit <= highestBit; ++bit) {
+    if (exponent.bits.at(bit) == '1') {
+      result = MultiplyBits(result, base);
+    }
+    if (bit != highestBit) {
+      base = MultiplyBits(base, base);
+    }
+  }
+  return result;
+}
 
 auto DivideBits(std::string dividend, std::string divisor, bool isSigned,
                 SL::VObjectType operation) -> std::string {
@@ -383,6 +443,17 @@ auto EvaluateBits(const IntegralExpression& expression, size_t width,
                           : ShiftBits(std::move(bits), amount,
                                       expression.operation, isSigned);
   }
+  if (expression.operation == paBinOp_MultMult) {
+    const bool exponentSigned = rightOperand.value.isSigned;
+    auto exponent =
+        EvaluateBits(rightOperand, rightOperand.width, exponentSigned);
+    if (exponent.empty()) {
+      return {};
+    }
+    return PowerBits(std::move(bits),
+                     IntegralValue{std::move(exponent), exponentSigned},
+                     isSigned);
+  }
   auto right = EvaluateBits(rightOperand, width, isSigned);
   if (right.empty()) {
     return {};
@@ -407,18 +478,7 @@ auto EvaluateBits(const IntegralExpression& expression, size_t width,
     return bits;
   }
   if (expression.operation == paBinOp_Mult) {
-    // Work modulo the result width. The same bit multiplication applies
-    // to signed and unsigned operands after their common sizing.
-    if (width > kMaximumQuadraticWidth) {
-      return {};
-    }
-    std::string product(width, '0');
-    for (size_t offset = 0; offset < width; ++offset) {
-      if (right.at(offset) == '1') {
-        AddBits(product, bits, offset);
-      }
-    }
-    return product;
+    return MultiplyBits(bits, right);
   }
   if (expression.operation == paBinOp_Minus) {
     Negate(right);
