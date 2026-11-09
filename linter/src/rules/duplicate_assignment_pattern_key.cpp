@@ -17,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -317,18 +318,18 @@ void CheckPatterns(const SL::FileContent* fileContent,
 
 }  // namespace
 
-void CheckDuplicateAssignmentPatternKey(SL::Design* design,
-                                        const vpiHandle& uhdmDesign,
-                                        SL::ErrorContainer* errors,
-                                        SL::SymbolTable* symbols) {
-  if (design == nullptr || errors == nullptr || symbols == nullptr) {
+void CheckDuplicateAssignmentPatternKey(
+    std::span<const SL::FileContent* const> sourceFiles,
+    const vpiHandle& uhdmDesign, SL::ErrorContainer* errors,
+    SL::SymbolTable* symbols) {
+  if (sourceFiles.empty() || errors == nullptr || symbols == nullptr) {
     return;
   }
   PatternContexts contexts;
   if (uhdmDesign != nullptr) {
     contexts.listenDesigns({uhdmDesign});
   }
-  for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
+  for (const auto* fileContent : sourceFiles) {
     CheckPatterns(fileContent, contexts, errors, symbols);
   }
 }

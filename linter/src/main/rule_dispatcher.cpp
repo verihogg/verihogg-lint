@@ -237,6 +237,8 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
   }
 
   auto kRuleSet = BuildSetOfSelectedRules(configFile);
+  std::vector<const SL::FileContent*> sourceFiles;
+  sourceFiles.reserve(design->getAllFileContents().size());
 
   for (auto& [name, fileContent] : design->getAllFileContents()) {
     if (fileContent == nullptr) {
@@ -251,6 +253,7 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
         continue;
       }
     }
+    sourceFiles.push_back(fileContent);
     RunAllRules(fileContent, errors, symbols, kRuleSet);
     RunFixableRulesOnFile(fileContent, errors, symbols, kRuleSet, autofix);
   }
@@ -272,7 +275,7 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
   }
   for (const auto& rule : RuleInfo::hybridRules) {
     if (rule.check && kRuleSet.contains(rule.idName)) {
-      rule.check(design, uhdmDesign, errors, symbols);
+      rule.check(sourceFiles, uhdmDesign, errors, symbols);
     }
   }
 }

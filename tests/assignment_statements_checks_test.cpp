@@ -114,8 +114,13 @@ TEST_P(AssignmentStatementsTest, ReportsEachViolationAtItsLocation) {
   }
   if (testCase.diagnostic ==
       verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY) {
+    std::vector<const SL::FileContent*> sourceFiles;
+    sourceFiles.reserve(design->getAllFileContents().size());
+    for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
+      sourceFiles.push_back(fileContent);
+    }
     CheckDuplicateAssignmentPatternKey(
-        design, SL::get_uhdm_design(compiler.get()), &errors, &symbols);
+        sourceFiles, SL::get_uhdm_design(compiler.get()), &errors, &symbols);
   } else {
     for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
       testCase.check(fileContent, &errors, &symbols);

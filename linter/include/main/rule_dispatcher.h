@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include "fix/replacement.h"
@@ -142,8 +143,9 @@ struct UhdmRule {
 struct HybridRule {
   std::string_view idName;
   std::string_view description;
-  std::function<void(SURELOG::Design*, const vpiHandle&,
-                     SURELOG::ErrorContainer*, SURELOG::SymbolTable*)>
+  std::function<void(std::span<const SURELOG::FileContent* const>,
+                     const vpiHandle&, SURELOG::ErrorContainer*,
+                     SURELOG::SymbolTable*)>
       check;
 };
 
