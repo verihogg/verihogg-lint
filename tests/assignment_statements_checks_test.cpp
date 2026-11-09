@@ -196,6 +196,7 @@ INSTANTIATE_TEST_SUITE_P(
         DuplicateKeyCase("array_bad.sv", {5, 6}, {5, 5}),
         DuplicateKeyCase("signed_literals.sv", {5}, {26}),
         DuplicateKeyCase("constant_values.sv", {7, 8}, {27, 27}),
+        DuplicateKeyCase("constant_dependencies.sv", {8}, {30}),
         DuplicateKeyCase("instance_overrides.sv", {}, {}),
         DuplicateKeyCase("clean.sv", {}, {}),
         DuplicateKeyCase("nested_clean.sv", {}, {}),

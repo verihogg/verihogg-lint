@@ -225,9 +225,6 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
   }
   if (!module ||
       !fileContent
-           ->sl_collect_all(module, SL::VObjectType::paParameter_declaration)
-           .empty() ||
-      !fileContent
            ->sl_collect_all(module, SL::VObjectType::paEnum_name_declaration)
            .empty() ||
       !fileContent->sl_collect_all(module, SL::VObjectType::paType_declaration)
@@ -267,15 +264,31 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
           SL::VObjectType::paUnpacked_dimension) {
     return {};
   }
-  std::set<std::string_view> names;
+  std::set<std::string_view> declaredNames;
+  std::map<std::string_view, std::vector<std::string_view>> dependencies;
   const auto declarations =
       fileContent->sl_collect_all(module, SL::VObjectType::paParam_assignment);
   for (const auto declaration : declarations) {
+    const auto name = fileContent->Child(declaration);
+    if (!name || !declaredNames.insert(fileContent->SymName(name)).second) {
+      return {};
+    }
     auto parent = fileContent->Parent(declaration);
-    for (; parent && parent != module; parent = fileContent->Parent(parent)) {
+    while (parent && fileContent->Type(parent) ==
+                         SL::VObjectType::paList_of_param_assignments) {
+      parent = fileContent->Parent(parent);
+    }
+    if (parent &&
+        fileContent->Type(parent) == SL::VObjectType::paParameter_declaration) {
+      continue;
+    }
+    if (!parent || fileContent->Type(parent) !=
+                       SL::VObjectType::paLocal_parameter_declaration) {
+      return {};
+    }
+    for (parent = fileContent->Parent(parent); parent && parent != module;
+         parent = fileContent->Parent(parent)) {
       switch (fileContent->Type(parent)) {
-        case SL::VObjectType::paList_of_param_assignments:
-        case SL::VObjectType::paLocal_parameter_declaration:
         case SL::VObjectType::paPackage_or_generate_item_declaration:
         case SL::VObjectType::paModule_or_generate_item_declaration:
         case SL::VObjectType::paModule_common_item:
@@ -283,25 +296,33 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
         case SL::VObjectType::paNon_port_module_item:
           continue;
         default:
-          break;
+          return {};
       }
-      return {};
     }
-    const auto name = fileContent->Child(declaration);
-    if (!name || !names.insert(fileContent->SymName(name)).second) {
-      return {};
+    const auto expression = fileContent->Sibling(name);
+    if (!expression) {
+      continue;
+    }
+    auto& references = dependencies[fileContent->SymName(name)];
+    for (const auto reference : fileContent->sl_collect_all(
+             expression, SL::VObjectType::slStringConst)) {
+      references.push_back(fileContent->SymName(reference));
     }
   }
-  for (const auto declaration : declarations) {
-    const auto expression =
-        fileContent->Sibling(fileContent->Child(declaration));
-    if (!expression) {
-      return {};
-    }
-    for (const auto name : fileContent->sl_collect_all(
-             expression, SL::VObjectType::slStringConst)) {
-      if (!names.contains(fileContent->SymName(name))) {
-        return {};
+  // Start with constants with no references. Each pass admits only constants
+  // that depend on already proven local constants. Overrides and cycles stay
+  // out.
+  std::set<std::string_view> names;
+  bool foundConstant = true;
+  while (foundConstant) {
+    foundConstant = false;
+    for (const auto& [name, references] : dependencies) {
+      if (!names.contains(name) &&
+          std::ranges::all_of(references, [&names](std::string_view reference) {
+            return names.contains(reference);
+          })) {
+        names.insert(name);
+        foundConstant = true;
       }
     }
   }
