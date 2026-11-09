@@ -222,7 +222,7 @@ gtest_discover_tests(assignment_statements_checks_test)
 foreach(cli_case IN ITEMS default_violation selected_violation selected_clean disabled
     always_ff always_comb always_clean always_disabled
     self_violation self_clean self_disabled self_default
-    keys_violation keys_clean keys_disabled keys_default)
+    keys_violation keys_clean keys_disabled keys_default keys_multifile)
   add_test(NAME AssignmentStatements.CLI.${cli_case}
     COMMAND ${CMAKE_COMMAND}
       "-DLINTER_BINARY=$<TARGET_FILE:verihogg-lint>"

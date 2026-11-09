@@ -37,11 +37,17 @@ endif()
 if(CLI_CASE MATCHES "^keys_")
   set(rule_name DUPLICATE_ASSIGNMENT_PATTERN_KEY)
   set(diagnostic_code LN0813)
+  set(expected_key_count 3)
   set(input_file "${FIXTURE_ROOT}/DuplicateKeys/struct_bad.sv")
   set(expected_location "struct_bad.sv:5:5:")
   set(diagnostic_text "Duplicate structure/array assignment pattern key")
   if(CLI_CASE STREQUAL "keys_clean")
     set(input_file "${FIXTURE_ROOT}/DuplicateKeys/clean.sv")
+  elseif(CLI_CASE STREQUAL "keys_multifile")
+    set(input_file "${FIXTURE_ROOT}/DuplicateKeys/file_scope_0.sv"
+                   "${FIXTURE_ROOT}/DuplicateKeys/file_scope_1.sv")
+    set(expected_location "file_scope_1.sv:4:33:")
+    set(expected_key_count 1)
   endif()
 endif()
 
@@ -71,7 +77,7 @@ if(NOT CLI_CASE STREQUAL "default_violation" AND NOT CLI_CASE STREQUAL "self_def
 endif()
 
 execute_process(
-  COMMAND "${LINTER_BINARY}" ${config_arguments} "${input_file}" -nobuiltin
+  COMMAND "${LINTER_BINARY}" ${config_arguments} ${input_file} -nobuiltin
   WORKING_DIRECTORY "${WORK_DIR}"
   RESULT_VARIABLE actual_exit
   OUTPUT_VARIABLE standard_output
@@ -82,9 +88,7 @@ set(output "${standard_output}\n${standard_error}")
 if(CLI_CASE MATCHES "^keys_")
   string(REGEX MATCHALL "\\[ERR:LN0813\\]" key_diagnostics "${output}")
   list(LENGTH key_diagnostics actual_key_count)
-  if(expect_diagnostic)
-    set(expected_key_count 3)
-  else()
+  if(NOT expect_diagnostic)
     set(expected_key_count 0)
   endif()
   if(NOT actual_key_count EQUAL expected_key_count)
