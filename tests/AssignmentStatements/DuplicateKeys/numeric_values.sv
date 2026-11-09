@@ -14,5 +14,11 @@ module numeric_values;
     values = '{I + 1: 0, 2: 1, default: 0};
     values = '{(I + J) - 1: 0, 2: 1, default: 0};
     values = '{I + J: 0, 2: 1, default: 0};
+    values = '{2 * J: 0, 4: 1, default: 0};
+    values = '{2 * J: 0, 5: 1, default: 0};
+    values = '{6 / J: 0, 3: 1, default: 0};
+    values = '{(-7) % 3: 0, -1: 1, default: 0};
+    values = '{1 << J: 0, 4: 1, default: 0};
+    values = '{6 & 3: 0, 2: 1, default: 0};
   end
 endmodule
