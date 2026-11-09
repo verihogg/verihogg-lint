@@ -1,26 +1,20 @@
 #include "rules/duplicate_assignment_pattern_key.h"
 
 #include <Surelog/Common/FileSystem.h>
-#include <Surelog/Expression/ExprBuilder.h>
-#include <Surelog/Expression/Value.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
-#include <uhdm/ExprEval.h>
-#include <uhdm/Serializer.h>
 #include <uhdm/VpiListener.h>
 #include <uhdm/assignment.h>
-#include <uhdm/constant.h>
 #include <uhdm/operation.h>
 #include <uhdm/ref_obj.h>
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <charconv>
-#include <cstdint>
 #include <filesystem>
-#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -48,118 +42,246 @@ void AppendKeySignature(const SL::FileContent* fileContent, SL::NodeId node,
   signature.emplace_back(SL::VObjectType::slNoType, "");
 }
 
-// ExprBuilder can return the unsigned bit pattern for a signed based
-// literal. Recover the declared width and radix before interpreting it.
-auto SignedBasedLiteral(std::string_view spelling) -> KeySignature {
-  const auto apostrophe = spelling.find('\'');
-  if (apostrophe == std::string_view::npos ||
-      spelling.size() - apostrophe < 4) {
-    return {};
+// Keep width and signedness until the value is ready to become an index.
+struct IntegralValue {
+  std::string bits;  // Least significant bit first.
+  bool isSigned;
+};
+
+constexpr size_t kMaximumWidth = 65536;
+constexpr size_t kMinimumUnsizedWidth = 32;
+
+void Negate(std::string& bits) {
+  bool carry = true;
+  for (auto& bit : bits) {
+    const bool inverted = bit == '0';
+    bit = inverted != carry ? '1' : '0';
+    carry = inverted && carry;
   }
-  const auto suffix = spelling.substr(apostrophe + 1);
-  if (suffix.front() != 's' && suffix.front() != 'S') {
-    return {};
-  }
-  constexpr auto kWordBits = std::numeric_limits<uint64_t>::digits;
-  unsigned width = kWordBits;
-  if (apostrophe != 0) {
-    const auto widthText = spelling.substr(0, apostrophe);
-    const auto widthResult =
-        std::from_chars(std::to_address(widthText.begin()),
-                        std::to_address(widthText.end()), width);
-    if (widthResult.ec != std::errc{} ||
-        widthResult.ptr != std::to_address(widthText.end()) || width == 0 ||
-        width > kWordBits) {
-      return {};
-    }
-  }
-  constexpr std::string_view kRadixLetters = "bBoOdDhH";
-  constexpr std::array kRadices{2, 8, 10, 16};
-  const auto radix = kRadixLetters.find(suffix.at(1));
-  if (radix == std::string_view::npos) {
-    return {};
-  }
-  const auto digits = suffix.substr(2);
-  uint64_t bits = 0;
-  const auto result = std::from_chars(std::to_address(digits.begin()),
-                                      std::to_address(digits.end()), bits,
-                                      kRadices.at(radix / 2));
-  if (result.ec != std::errc{} || result.ptr != std::to_address(digits.end())) {
-    return {};
-  }
-  if (apostrophe == 0) {
-    constexpr unsigned kMinimumUnsizedWidth = 32;
-    width = std::max(kMinimumUnsizedWidth,
-                     static_cast<unsigned>(std::bit_width(bits)));
-  }
-  const auto mask = std::numeric_limits<uint64_t>::max() >> (kWordBits - width);
-  bits &= mask;
-  const bool negative = ((bits >> (width - 1)) != 0);
-  return {{SL::VObjectType::paConstant_expression,
-           negative ? "-" + std::to_string((~bits & mask) + 1)
-                    : std::to_string(bits)}};
 }
 
-auto GetKeySignature(const SL::FileContent* fileContent, SL::NodeId keyNode,
-                     SL::ExprBuilder& expressions) -> KeySignature {
-  const auto kKey = fileContent->Child(keyNode);
-  const auto literals =
-      fileContent->sl_collect_all(kKey, SL::VObjectType::slIntConst);
-  for (const auto literal : literals) {
-    auto spelling = std::string(fileContent->SymName(literal));
-    std::erase(spelling, '_');
-    const auto apostrophe = spelling.find('\'');
-    if (apostrophe == std::string::npos || spelling.size() - apostrophe < 2 ||
-        (spelling.at(apostrophe + 1) != 's' &&
-         spelling.at(apostrophe + 1) != 'S')) {
-      continue;
-    }
-    auto node = kKey;
-    while (node && node != literal && fileContent->Child(node) &&
-           !fileContent->Sibling(fileContent->Child(node))) {
-      const auto type = fileContent->Type(node);
-      if (type != SL::VObjectType::paConstant_expression &&
-          type != SL::VObjectType::paConstant_primary &&
-          type != SL::VObjectType::paPrimary_literal) {
-        break;
-      }
-      node = fileContent->Child(node);
-    }
-    if (node == literal) {
-      if (auto signature = SignedBasedLiteral(spelling); !signature.empty()) {
-        return signature;
+auto ParseLiteral(std::string spelling) -> std::optional<IntegralValue> {
+  std::erase(spelling, '_');
+  const auto apostrophe = spelling.find('\'');
+  const auto text = std::string_view(spelling);
+  auto digits = text;
+  size_t width = 0;
+  constexpr unsigned kDecimalRadix = 10;
+  unsigned radix = kDecimalRadix;
+  bool isSigned = apostrophe == std::string_view::npos;
+  if (!isSigned) {
+    if (apostrophe != 0) {
+      const auto size = text.substr(0, apostrophe);
+      const auto end = std::to_address(size.end());
+      const auto result =
+          std::from_chars(std::to_address(size.begin()), end, width);
+      if (result.ec != std::errc{} || result.ptr != end || width == 0 ||
+          width > kMaximumWidth) {
+        return {};
       }
     }
-    KeySignature signature;
-    AppendKeySignature(fileContent, kKey, signature);
-    return signature;
+    digits = text.substr(apostrophe + 1);
+    if (digits.starts_with('s') || digits.starts_with('S')) {
+      isSigned = true;
+      digits.remove_prefix(1);
+    }
+    if (digits.size() < 2) {
+      return {};
+    }
+    constexpr std::string_view kRadixLetters = "bBoOdDhH";
+    constexpr std::array kRadices{2U, 8U, 10U, 16U};
+    const auto base = kRadixLetters.find(digits.front());
+    if (base == std::string_view::npos) {
+      return {};
+    }
+    radix = kRadices.at(base / 2);
+    digits.remove_prefix(1);
   }
-  // Fold only name-free constant expressions: no guessed name resolution.
-  if (fileContent->Type(kKey) == SL::VObjectType::paConstant_expression &&
-      fileContent->sl_collect_all(kKey, SL::VObjectType::slStringConst)
-          .empty()) {
-    auto* value = expressions.evalExpr(fileContent, kKey, nullptr, true);
-    KeySignature numericSignature;
-    if (value != nullptr && value->isValid() &&
-        value->getSize() <= std::numeric_limits<uint64_t>::digits &&
-        value->getType() != SL::Value::Type::Double &&
-        value->getType() != SL::Value::Type::String) {
-      numericSignature.emplace_back(SL::VObjectType::paConstant_expression,
-                                    value->isNegative()
-                                        ? std::to_string(value->getValueL())
-                                        : std::to_string(value->getValueUL()));
+  if (digits.empty()) {
+    return {};
+  }
+
+  std::string bits;
+  for (const auto digit : digits) {
+    constexpr std::string_view kDigits = "0123456789abcdef";
+    constexpr std::string_view kUppercase = "ABCDEF";
+    const auto upper = kUppercase.find(digit);
+    auto value = upper == std::string_view::npos ? kDigits.find(digit)
+                                                 : kDecimalRadix + upper;
+    if (value == std::string_view::npos) {
+      return {};
     }
-    if (value != nullptr) {
-      expressions.deleteValue(value);
+    if (value >= radix) {
+      return {};
     }
-    if (!numericSignature.empty()) {
-      return numericSignature;
+    for (auto& bit : bits) {
+      value += bit == '1' ? radix : 0U;
+      bit = (value % 2) != 0 ? '1' : '0';
+      value /= 2;
+    }
+    while (value != 0 && (width == 0 || bits.size() < width)) {
+      if (bits.size() == kMaximumWidth) {
+        return {};
+      }
+      bits.push_back((value % 2) != 0 ? '1' : '0');
+      value /= 2;
     }
   }
-  KeySignature signature;
-  AppendKeySignature(fileContent, kKey, signature);
-  return signature;
+  if (width == 0) {
+    // Unsized decimal values are signed, with room for a positive sign bit.
+    width =
+        std::max(kMinimumUnsizedWidth,
+                 bits.size() + (apostrophe == std::string_view::npos ? 1 : 0));
+  }
+  if (width > kMaximumWidth) {
+    return {};
+  }
+  bits.resize(width, '0');
+  return IntegralValue{std::move(bits), isSigned};
 }
+
+using LocalValues = std::map<std::string_view, IntegralValue>;
+
+struct IntegralExpression {
+  IntegralValue value;
+  SL::VObjectType operation = SL::VObjectType::slNoType;
+  std::vector<IntegralExpression> operands;
+  size_t width;
+};
+
+auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
+                   const LocalValues& values)
+    -> std::optional<IntegralExpression> {
+  if (!node) {
+    return {};
+  }
+  using enum SL::VObjectType;
+  const auto type = file->Type(node);
+  if (type == slIntConst) {
+    auto value = ParseLiteral(std::string(file->SymName(node)));
+    if (!value) {
+      return {};
+    }
+    const auto width = value->bits.size();
+    return IntegralExpression{std::move(*value), slNoType, {}, width};
+  }
+  if (type == slStringConst) {
+    const auto entry = values.find(file->SymName(node));
+    if (entry == values.end()) {
+      return {};
+    }
+    return IntegralExpression{
+        entry->second, slNoType, {}, entry->second.bits.size()};
+  }
+  switch (type) {
+    case paConstant_expression:
+    case paConstant_primary:
+    case paPrimary_literal:
+    case paConstant_param_expression:
+    case paConstant_mintypmax_expression:
+      break;
+    default:
+      return {};
+  }
+  const auto first = file->Child(node);
+  if (!first) {
+    return {};
+  }
+  const auto second = file->Sibling(first);
+  if (!second) {
+    return ParseIntegral(file, first, values);
+  }
+  const auto third = file->Sibling(second);
+  if (!third && (file->Type(first) == paUnary_Minus ||
+                 file->Type(first) == paUnary_Plus)) {
+    auto operand = ParseIntegral(file, second, values);
+    if (!operand) {
+      return {};
+    }
+    IntegralExpression expression{
+        {{}, operand->value.isSigned}, file->Type(first), {}, operand->width};
+    expression.operands.push_back(std::move(*operand));
+    return expression;
+  }
+  if (!third || file->Sibling(third)) {
+    return {};
+  }
+  const auto operation = file->Type(second);
+  if (operation != paBinOp_Plus && operation != paBinOp_Minus) {
+    return {};
+  }
+  auto left = ParseIntegral(file, first, values);
+  auto right = ParseIntegral(file, third, values);
+  if (!left || !right) {
+    return {};
+  }
+  IntegralExpression expression{
+      {{}, left->value.isSigned && right->value.isSigned},
+      operation,
+      {},
+      std::max(left->width, right->width)};
+  expression.operands.reserve(2);
+  expression.operands.push_back(std::move(*left));
+  expression.operands.push_back(std::move(*right));
+  return expression;
+}
+
+auto EvaluateBits(const IntegralExpression& expression, size_t width,
+                  bool isSigned) -> std::string {
+  using enum SL::VObjectType;
+  if (expression.operands.empty()) {
+    auto bits = expression.value.bits;
+    bits.resize(width, isSigned ? bits.back() : '0');
+    return bits;
+  }
+  auto bits = EvaluateBits(expression.operands.front(), width, isSigned);
+  if (expression.operands.size() == 1) {
+    if (expression.operation == paUnary_Minus) {
+      Negate(bits);
+    }
+    return bits;
+  }
+  auto right = EvaluateBits(expression.operands.back(), width, isSigned);
+  if (expression.operation == paBinOp_Minus) {
+    Negate(right);
+  }
+  unsigned carry = 0;
+  for (size_t index = 0; index < width; ++index) {
+    carry +=
+        (bits.at(index) == '1' ? 1U : 0U) + (right.at(index) == '1' ? 1U : 0U);
+    bits.at(index) = carry % 2 != 0 ? '1' : '0';
+    carry /= 2;
+  }
+  return bits;
+}
+
+auto EvaluateIntegral(const SL::FileContent* file, SL::NodeId node,
+                      const LocalValues& values, size_t contextWidth = 0)
+    -> std::optional<IntegralValue> {
+  const auto expression = ParseIntegral(file, node, values);
+  if (!expression) {
+    return {};
+  }
+  const auto width = std::max(contextWidth, expression->width);
+  const bool isSigned = expression->value.isSigned;
+  return IntegralValue{EvaluateBits(*expression, width, isSigned), isSigned};
+}
+
+auto NumericSignature(IntegralValue value, std::optional<size_t> indexWidth)
+    -> KeySignature {
+  const bool negative = value.isSigned && value.bits.back() == '1';
+  if (indexWidth) {
+    value.bits.resize(*indexWidth, negative ? '1' : '0');
+  } else if (negative) {
+    Negate(value.bits);
+  }
+  while (!value.bits.empty() && value.bits.back() == '0') {
+    value.bits.pop_back();
+  }
+  return {{SL::VObjectType::paConstant_expression,
+           (!indexWidth && negative ? "-" : "+") + value.bits}};
+}
+
 using PatternLocation = std::tuple<std::filesystem::path, unsigned, unsigned>;
 
 auto SourcePath(std::string_view path) -> std::filesystem::path {
@@ -172,7 +294,6 @@ class PatternContexts : public UHDM::VpiListener {
  public:
   void enterOperation(const UHDM::operation* operation,
                       vpiHandle /*handle*/) override {
-    evaluator.setDesign(currentDesign());
     if (operation->VpiOpType() != vpiAssignmentPatternOp ||
         operation->VpiFile().empty()) {
       return;
@@ -195,19 +316,210 @@ class PatternContexts : public UHDM::VpiListener {
       return;
     }
     if (const auto* target = reference->Actual_group()) {
-      targets.try_emplace(pattern, target);
+      auto [entry, inserted] = targets.try_emplace(pattern, target);
+      if (!inserted && entry->second != target) {
+        entry->second = nullptr;
+      }
     }
   }
 
   std::map<PatternLocation, const UHDM::operation*> patterns;
   std::map<const UHDM::operation*, const UHDM::any*> targets;
-  UHDM::ExprEval evaluator{true};
 };
-// Accept only module localparams whose dependencies are confined to the same
-// module. Definitions of parameterized modules do not reflect instance
-// overrides.
-auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
-                    const UHDM::any& target) -> std::set<std::string_view> {
+auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
+                          const PatternContexts& contexts)
+    -> std::pair<SL::NodeId, size_t> {
+  using enum SL::VObjectType;
+  size_t nested = 0;
+  SL::NodeId previous;
+  for (auto node = pattern; node; previous = node, node = file->Parent(node)) {
+    switch (file->Type(node)) {
+      case paAssignment_pattern: {
+        if (node != pattern) {
+          ++nested;
+        }
+        const auto path =
+            SL::FileSystem::getInstance()->toPath(file->getFileId(node));
+        const auto match = contexts.patterns.find(
+            {SourcePath(path), file->Line(node), file->Column(node)});
+        if (match == contexts.patterns.end() || match->second == nullptr) {
+          break;
+        }
+        const auto binding = contexts.targets.find(match->second);
+        if (binding == contexts.targets.end() || binding->second == nullptr) {
+          break;
+        }
+        const auto& target = *binding->second;
+        auto module = file->Parent(node);
+        while (module && file->Type(module) != paModule_declaration) {
+          module = file->Parent(module);
+        }
+        if (!module || target.VpiFile().empty()) {
+          return {};
+        }
+        SL::NodeId found;
+        for (const auto declaration :
+             file->sl_collect_all(module, paVariable_decl_assignment)) {
+          const auto name = file->Child(declaration);
+          if (name && file->SymName(name) == target.VpiName() &&
+              file->Line(declaration) == target.VpiLineNo() &&
+              SourcePath(SL::FileSystem::getInstance()->toPath(file->getFileId(
+                  declaration))) == SourcePath(target.VpiFile())) {
+            if (found) {
+              return {};
+            }
+            found = declaration;
+          }
+        }
+        return {found, nested};
+      }
+      case paVariable_decl_assignment:
+        return {node, nested};
+      case paAssignment_pattern_expression:
+      case paPrimary:
+      case paExpression:
+        if (file->Child(node) != previous || file->Sibling(previous)) {
+          return {};
+        }
+        break;
+      default:
+        return {};
+    }
+  }
+  return {};
+}
+
+auto SmallBound(const SL::FileContent* file, SL::NodeId node)
+    -> std::optional<size_t> {
+  const auto value = EvaluateIntegral(file, node, {});
+  if (!value || (value->isSigned && value->bits.back() == '1')) {
+    return {};
+  }
+  size_t result = 0;
+  for (const auto bit : value->bits | std::views::reverse) {
+    result = result * 2 + (bit == '1' ? 1U : 0U);
+    if (result >= kMaximumWidth) {
+      return {};
+    }
+  }
+  return result;
+}
+
+auto IntegralType(const SL::FileContent* file, SL::NodeId type)
+    -> std::optional<std::pair<size_t, bool>> {
+  using enum SL::VObjectType;
+  if (!type) {
+    return {};
+  }
+  if (file->Type(type) == paData_type_or_implicit) {
+    type = file->Child(type);
+  }
+  if (!type || file->Type(type) != paData_type) {
+    return {};
+  }
+  const auto base = file->Child(type);
+  if (!base) {
+    return {};
+  }
+  constexpr size_t kByteWidth = 8;
+  constexpr size_t kShortWidth = 16;
+  constexpr size_t kLongWidth = 64;
+  size_t width = 1;
+  bool isSigned = true;
+  switch (file->Type(base)) {
+    case paIntegerAtomType_Byte:
+      width = kByteWidth;
+      break;
+    case paIntegerAtomType_Shortint:
+      width = kShortWidth;
+      break;
+    case paIntegerAtomType_Int:
+    case paIntegerAtomType_Integer:
+      width = kMinimumUnsizedWidth;
+      break;
+    case paIntegerAtomType_LongInt:
+      width = kLongWidth;
+      break;
+    case paIntVec_TypeBit:
+    case paIntVec_TypeLogic:
+    case paIntVec_TypeReg:
+      isSigned = false;
+      break;
+    default:
+      return {};
+  }
+  auto modifier = file->Sibling(base);
+  if (modifier && (file->Type(modifier) == paSigning_Signed ||
+                   file->Type(modifier) == paSigning_Unsigned)) {
+    isSigned = file->Type(modifier) == paSigning_Signed;
+    modifier = file->Sibling(modifier);
+  }
+  if (modifier) {
+    if (file->Type(modifier) != paPacked_dimension || file->Sibling(modifier)) {
+      return {};
+    }
+    const auto range = file->Child(modifier);
+    if (!range || file->Type(range) != paConstant_range) {
+      return {};
+    }
+    const auto left = file->Child(range);
+    const auto right = left ? file->Sibling(left) : SL::NodeId{};
+    const auto first = SmallBound(file, left);
+    const auto last = SmallBound(file, right);
+    if (!first || !last) {
+      return {};
+    }
+    width = std::max(*first, *last) - std::min(*first, *last) + 1;
+  }
+  return std::pair{width, isSigned};
+}
+
+struct IndexContext {
+  bool isIntegralArray = false;
+  std::optional<size_t> width;
+};
+
+auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
+                size_t nested) -> IndexContext {
+  using enum SL::VObjectType;
+  if (!declaration) {
+    return {};
+  }
+  const auto name = file->Child(declaration);
+  auto dimension = name ? file->Sibling(name) : SL::NodeId{};
+  while (dimension && file->Type(dimension) == paVariable_dimension) {
+    const auto kind = file->Child(dimension);
+    if (!kind) {
+      return {};
+    }
+    if (nested == 0) {
+      if (file->Type(kind) == paUnpacked_dimension && file->Child(kind)) {
+        return {true, {}};
+      }
+      if (file->Type(kind) == paAssociative_dimension) {
+        if (const auto type = IntegralType(file, file->Child(kind))) {
+          return {true, type->first};
+        }
+      }
+      return {};
+    }
+    --nested;
+    dimension = file->Sibling(dimension);
+  }
+  const auto list = file->Parent(declaration);
+  const auto owner = list ? file->Parent(list) : SL::NodeId{};
+  const auto type = owner ? file->Child(owner) : SL::NodeId{};
+  if (nested == 0 && type && file->Type(type) == paData_type &&
+      !file->sl_collect_all(type, paPacked_dimension).empty() &&
+      IntegralType(file, type)) {
+    return {true, {}};
+  }
+  return {};
+}
+
+// Resolve only uniquely declared module localparams with independent values.
+auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern)
+    -> LocalValues {
   auto module = fileContent->Parent(pattern);
   for (; module &&
          fileContent->Type(module) != SL::VObjectType::paModule_declaration;
@@ -215,6 +527,8 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
     switch (fileContent->Type(module)) {
       case SL::VObjectType::paFunction_declaration:
       case SL::VObjectType::paTask_declaration:
+      case SL::VObjectType::paLoop_generate_construct:
+      case SL::VObjectType::paConditional_generate_construct:
       case SL::VObjectType::paGenerate_region:
       case SL::VObjectType::paGenerate_begin_end_block:
       case SL::VObjectType::paClass_declaration:
@@ -228,44 +542,15 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
            ->sl_collect_all(module, SL::VObjectType::paEnum_name_declaration)
            .empty() ||
       !fileContent->sl_collect_all(module, SL::VObjectType::paType_declaration)
+           .empty() ||
+      !fileContent
+           ->sl_collect_all(module,
+                            SL::VObjectType::paPackage_import_declaration)
            .empty()) {
     return {};
   }
-  // Surelog can expose this target as a net in its non-elaborated model.
-  // Confirm the bound declaration in the AST before treating names as indices.
-  if (target.VpiName().empty() || target.VpiFile().empty()) {
-    return {};
-  }
-  const auto targetPath = SourcePath(target.VpiFile());
-  SL::NodeId arrayDeclaration;
-  for (const auto declaration : fileContent->sl_collect_all(
-           module, SL::VObjectType::paVariable_decl_assignment)) {
-    const auto name = fileContent->Child(declaration);
-    if (!name || fileContent->SymName(name) != target.VpiName()) {
-      continue;
-    }
-    if (arrayDeclaration) {
-      return {};
-    }
-    arrayDeclaration = declaration;
-  }
-  if (!arrayDeclaration ||
-      fileContent->Line(arrayDeclaration) != target.VpiLineNo() ||
-      SourcePath(SL::FileSystem::getInstance()->toPath(
-          fileContent->getFileId(arrayDeclaration))) != targetPath) {
-    return {};
-  }
-  const auto dimension =
-      fileContent->Sibling(fileContent->Child(arrayDeclaration));
-  if (!dimension ||
-      fileContent->Type(dimension) != SL::VObjectType::paVariable_dimension ||
-      !fileContent->Child(dimension) ||
-      fileContent->Type(fileContent->Child(dimension)) !=
-          SL::VObjectType::paUnpacked_dimension) {
-    return {};
-  }
   std::set<std::string_view> declaredNames;
-  std::map<std::string_view, std::vector<std::string_view>> dependencies;
+  std::map<std::string_view, std::pair<SL::NodeId, SL::NodeId>> definitions;
   const auto declarations =
       fileContent->sl_collect_all(module, SL::VObjectType::paParam_assignment);
   for (const auto declaration : declarations) {
@@ -303,79 +588,40 @@ auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
     if (!expression) {
       continue;
     }
-    auto& references = dependencies[fileContent->SymName(name)];
-    for (const auto reference : fileContent->sl_collect_all(
-             expression, SL::VObjectType::slStringConst)) {
-      references.push_back(fileContent->SymName(reference));
-    }
+    definitions.emplace(
+        fileContent->SymName(name),
+        std::pair{expression, fileContent->Child(fileContent->Parent(
+                                  fileContent->Parent(declaration)))});
   }
-  // Start with constants with no references. Each pass admits only constants
-  // that depend on already proven local constants. Overrides and cycles stay
-  // out.
-  std::set<std::string_view> names;
+  LocalValues values;
   bool foundConstant = true;
   while (foundConstant) {
     foundConstant = false;
-    for (const auto& [name, references] : dependencies) {
-      if (!names.contains(name) &&
-          std::ranges::all_of(references, [&names](std::string_view reference) {
-            return names.contains(reference);
-          })) {
-        names.insert(name);
-        foundConstant = true;
+    for (const auto& [name, definition] : definitions) {
+      if (values.contains(name)) {
+        continue;
       }
+      const auto [expression, typeNode] = definition;
+      const auto type = IntegralType(fileContent, typeNode);
+      auto value = EvaluateIntegral(fileContent, expression, values,
+                                    type ? type->first : 0);
+      if (!value) {
+        continue;
+      }
+      if (type) {
+        value->bits.resize(type->first,
+                           value->isSigned ? value->bits.back() : '0');
+        value->isSigned = type->second;
+      } else if (typeNode && fileContent->Child(typeNode)) {
+        continue;
+      }
+      values.emplace(name, std::move(*value));
+      foundConstant = true;
     }
   }
-  return names;
+  return values;
 }
 
-auto ResolveIndex(const SL::FileContent* fileContent, SL::NodeId key,
-                  const UHDM::operation* pattern, UHDM::ExprEval& evaluator,
-                  const std::set<std::string_view>& constants) -> KeySignature {
-  auto expression = fileContent->Child(key);
-  while (expression &&
-         fileContent->Type(expression) != SL::VObjectType::slStringConst) {
-    switch (fileContent->Type(expression)) {
-      case SL::VObjectType::paConstant_expression:
-      case SL::VObjectType::paConstant_primary:
-      case SL::VObjectType::paPrimary_literal:
-        break;
-      default:
-        return {};
-    }
-    const auto child = fileContent->Child(expression);
-    if (!child || fileContent->Sibling(child)) {
-      return {};
-    }
-    expression = child;
-  }
-  if (!expression || !constants.contains(fileContent->SymName(expression))) {
-    return {};
-  }
-  UHDM::Serializer scratch;
-  auto* reference = scratch.MakeRef_obj();
-  reference->VpiName(fileContent->SymName(expression));
-  // The evaluator takes the source scope separately from the scratch reference.
-  const UHDM::any* scope = pattern;
-  while (scope != nullptr && scope->VpiType() != vpiModule) {
-    scope = scope->VpiParent();
-  }
-  bool invalid = false;
-  const auto* reduced =
-      evaluator.reduceExpr(reference, invalid, scope, pattern, true);
-  const auto* value = any_cast<const UHDM::constant*>(reduced);
-  if (invalid || value == nullptr || value->VpiSize() <= 0 ||
-      value->VpiSize() > std::numeric_limits<int64_t>::digits + 1) {
-    return {};
-  }
-  const auto number = value->VpiValue().starts_with("UINT:")
-                          ? std::to_string(evaluator.get_uvalue(invalid, value))
-                          : std::to_string(evaluator.get_value(invalid, value));
-  if (invalid) {
-    return {};
-  }
-  return {{SL::VObjectType::paConstant_expression, number}};
-}
 void CheckPatterns(const SL::FileContent* fileContent,
                    PatternContexts& contexts, SL::ErrorContainer* errors,
                    SL::SymbolTable* symbols) {
@@ -383,23 +629,15 @@ void CheckPatterns(const SL::FileContent* fileContent,
       !fileContent->getRootNode()) {
     return;
   }
-  SL::ExprBuilder expressions;
-  expressions.seterrorReporting(errors, symbols);
   for (const auto assignmentPatternNode : fileContent->sl_collect_all(
            fileContent->getRootNode(), SL::VObjectType::paAssignment_pattern)) {
-    const auto path = SL::FileSystem::getInstance()->toPath(
-        fileContent->getFileId(assignmentPatternNode));
-    const auto match = contexts.patterns.find(
-        {SourcePath(path), fileContent->Line(assignmentPatternNode),
-         fileContent->Column(assignmentPatternNode)});
-    const auto* pattern =
-        match == contexts.patterns.end() ? nullptr : match->second;
-    const auto target = contexts.targets.find(pattern);
+    const auto [declaration, nested] =
+        FindArrayDeclaration(fileContent, assignmentPatternNode, contexts);
+    const auto index = ArrayIndex(fileContent, declaration, nested);
     const auto constants =
-        target != contexts.targets.end()
-            ? LocalConstants(fileContent, assignmentPatternNode,
-                             *target->second)
-            : std::set<std::string_view>{};
+        index.isIntegralArray
+            ? LocalConstants(fileContent, assignmentPatternNode)
+            : LocalValues{};
     std::set<KeySignature> seenKeys;
     // Only direct children belong to this pattern; nested patterns are
     // checked separately by the outer traversal.
@@ -411,12 +649,13 @@ void CheckPatterns(const SL::FileContent* fileContent,
           !fileContent->Child(patternKey)) {
         continue;
       }
-      auto signature = constants.empty()
-                           ? KeySignature{}
-                           : ResolveIndex(fileContent, patternKey, pattern,
-                                          contexts.evaluator, constants);
-      if (signature.empty()) {
-        signature = GetKeySignature(fileContent, patternKey, expressions);
+      const auto key = fileContent->Child(patternKey);
+      KeySignature signature;
+      if (const auto number = EvaluateIntegral(fileContent, key, constants,
+                                               index.width.value_or(0))) {
+        signature = NumericSignature(*number, index.width);
+      } else {
+        AppendKeySignature(fileContent, key, signature);
       }
       if (!seenKeys.insert(std::move(signature)).second) {
         ReportError(fileContent, patternKey, "",
