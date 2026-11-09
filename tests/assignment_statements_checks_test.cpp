@@ -68,7 +68,7 @@ auto DuplicateKeyCase(const std::string& filename, std::vector<unsigned> lines,
           std::move(lines),
           waive,
           std::move(columns),
-          CheckDuplicateAssignmentPatternKey,
+          nullptr,
           verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY};
 }
 
@@ -112,8 +112,14 @@ TEST_P(AssignmentStatementsTest, ReportsEachViolationAtItsLocation) {
         kErrorType, SL::Waiver::WaiverData(kErrorType, inputFilename,
                                            testCase.expectedLines.front(), ""));
   }
-  for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
-    testCase.check(fileContent, &errors, &symbols);
+  if (testCase.diagnostic ==
+      verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY) {
+    CheckDuplicateAssignmentPatternKey(
+        design, SL::get_uhdm_design(compiler.get()), &errors, &symbols);
+  } else {
+    for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
+      testCase.check(fileContent, &errors, &symbols);
+    }
   }
   if (waiver != waivers.end()) {
     waivers.erase(waiver);
@@ -183,6 +189,8 @@ INSTANTIATE_TEST_SUITE_P(
         SelfCase("delayed.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}, true),
         DuplicateKeyCase("struct_bad.sv", {5, 6, 8}, {5, 5, 5}),
         DuplicateKeyCase("array_bad.sv", {5, 6}, {5, 5}),
+        DuplicateKeyCase("constant_values.sv", {7, 8}, {27, 27}),
+        DuplicateKeyCase("instance_overrides.sv", {}, {}),
         DuplicateKeyCase("clean.sv", {}, {}),
         DuplicateKeyCase("nested_clean.sv", {}, {}),
         DuplicateKeyCase("nested.sv", {5, 6}, {25, 5}),
@@ -191,7 +199,8 @@ INSTANTIATE_TEST_SUITE_P(
         DuplicateKeyCase("waiver.sv", {3}, {27}),
         DuplicateKeyCase("waiver.sv", {3}, {27}, true)),
     [](const ::testing::TestParamInfo<AssignmentCase>& testInfo) {
-      return (testInfo.param.check == CheckDuplicateAssignmentPatternKey
+      return (testInfo.param.diagnostic ==
+                      verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY
                   ? "keys_"
               : testInfo.param.check == CheckSelfAssignment       ? "self_"
               : testInfo.param.check == CheckAlwaysAssignmentKind ? "always_"

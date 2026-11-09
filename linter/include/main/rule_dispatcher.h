@@ -139,10 +139,21 @@ struct UhdmRule {
       check;
 };
 
-const auto allRules = std::to_array<Rule>({
+struct HybridRule {
+  std::string_view idName;
+  std::string_view description;
+  std::function<void(SURELOG::Design*, const vpiHandle&,
+                     SURELOG::ErrorContainer*, SURELOG::SymbolTable*)>
+      check;
+};
+
+const auto hybridRules = std::to_array<HybridRule>({
     {.idName = "DUPLICATE_ASSIGNMENT_PATTERN_KEY",
      .description = "No duplicate structure/array assignment pattern keys",
      .check = CheckDuplicateAssignmentPatternKey},
+});
+
+const auto allRules = std::to_array<Rule>({
     {.idName = "SELF_ASSIGNMENT",
      .description = "Do not assign a variable to itself",
      .check = CheckSelfAssignment},
@@ -433,9 +444,9 @@ const auto uhdmRules = std::to_array<UhdmRule>({
 
 constexpr size_t AllUhdmRulesSize = uhdmRules.size();
 
-constexpr size_t TotalRuleCount = AllRulesSize + AllFixableRulesSize +
-                                  AllGlobalRulesSize +
-                                  AllFixableGlobalRulesSize + AllUhdmRulesSize;
+constexpr size_t TotalRuleCount =
+    AllRulesSize + AllFixableRulesSize + AllGlobalRulesSize +
+    AllFixableGlobalRulesSize + AllUhdmRulesSize + hybridRules.size();
 
 static_assert(TotalRuleCount == verihogg_lint::kLintRules.size());
 }  // namespace RuleInfo
