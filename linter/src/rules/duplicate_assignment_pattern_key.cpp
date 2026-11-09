@@ -12,13 +12,20 @@
 #include <uhdm/operation.h>
 #include <uhdm/ref_obj.h>
 
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -41,9 +48,92 @@ void AppendKeySignature(const SL::FileContent* fileContent, SL::NodeId node,
   signature.emplace_back(SL::VObjectType::slNoType, "");
 }
 
+// ExprBuilder can return the unsigned bit pattern for a signed based
+// literal. Recover the declared width and radix before interpreting it.
+auto SignedBasedLiteral(std::string_view spelling) -> KeySignature {
+  const auto apostrophe = spelling.find('\'');
+  if (apostrophe == std::string_view::npos ||
+      spelling.size() - apostrophe < 4) {
+    return {};
+  }
+  const auto suffix = spelling.substr(apostrophe + 1);
+  if (suffix.front() != 's' && suffix.front() != 'S') {
+    return {};
+  }
+  constexpr auto kWordBits = std::numeric_limits<uint64_t>::digits;
+  unsigned width = kWordBits;
+  if (apostrophe != 0) {
+    const auto widthText = spelling.substr(0, apostrophe);
+    const auto widthResult =
+        std::from_chars(std::to_address(widthText.begin()),
+                        std::to_address(widthText.end()), width);
+    if (widthResult.ec != std::errc{} ||
+        widthResult.ptr != std::to_address(widthText.end()) || width == 0 ||
+        width > kWordBits) {
+      return {};
+    }
+  }
+  constexpr std::string_view kRadixLetters = "bBoOdDhH";
+  constexpr std::array kRadices{2, 8, 10, 16};
+  const auto radix = kRadixLetters.find(suffix.at(1));
+  if (radix == std::string_view::npos) {
+    return {};
+  }
+  const auto digits = suffix.substr(2);
+  uint64_t bits = 0;
+  const auto result = std::from_chars(std::to_address(digits.begin()),
+                                      std::to_address(digits.end()), bits,
+                                      kRadices.at(radix / 2));
+  if (result.ec != std::errc{} || result.ptr != std::to_address(digits.end())) {
+    return {};
+  }
+  if (apostrophe == 0) {
+    constexpr unsigned kMinimumUnsizedWidth = 32;
+    width = std::max(kMinimumUnsizedWidth,
+                     static_cast<unsigned>(std::bit_width(bits)));
+  }
+  const auto mask = std::numeric_limits<uint64_t>::max() >> (kWordBits - width);
+  bits &= mask;
+  const bool negative = ((bits >> (width - 1)) != 0);
+  return {{SL::VObjectType::paConstant_expression,
+           negative ? "-" + std::to_string((~bits & mask) + 1)
+                    : std::to_string(bits)}};
+}
+
 auto GetKeySignature(const SL::FileContent* fileContent, SL::NodeId keyNode,
                      SL::ExprBuilder& expressions) -> KeySignature {
   const auto kKey = fileContent->Child(keyNode);
+  const auto literals =
+      fileContent->sl_collect_all(kKey, SL::VObjectType::slIntConst);
+  for (const auto literal : literals) {
+    auto spelling = std::string(fileContent->SymName(literal));
+    std::erase(spelling, '_');
+    const auto apostrophe = spelling.find('\'');
+    if (apostrophe == std::string::npos || spelling.size() - apostrophe < 2 ||
+        (spelling.at(apostrophe + 1) != 's' &&
+         spelling.at(apostrophe + 1) != 'S')) {
+      continue;
+    }
+    auto node = kKey;
+    while (node && node != literal && fileContent->Child(node) &&
+           !fileContent->Sibling(fileContent->Child(node))) {
+      const auto type = fileContent->Type(node);
+      if (type != SL::VObjectType::paConstant_expression &&
+          type != SL::VObjectType::paConstant_primary &&
+          type != SL::VObjectType::paPrimary_literal) {
+        break;
+      }
+      node = fileContent->Child(node);
+    }
+    if (node == literal) {
+      if (auto signature = SignedBasedLiteral(spelling); !signature.empty()) {
+        return signature;
+      }
+    }
+    KeySignature signature;
+    AppendKeySignature(fileContent, kKey, signature);
+    return signature;
+  }
   // Fold only name-free constant expressions: no guessed name resolution.
   if (fileContent->Type(kKey) == SL::VObjectType::paConstant_expression &&
       fileContent->sl_collect_all(kKey, SL::VObjectType::slStringConst)

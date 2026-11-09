@@ -194,6 +194,7 @@ INSTANTIATE_TEST_SUITE_P(
         SelfCase("delayed.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}, true),
         DuplicateKeyCase("struct_bad.sv", {5, 6, 8}, {5, 5, 5}),
         DuplicateKeyCase("array_bad.sv", {5, 6}, {5, 5}),
+        DuplicateKeyCase("signed_literals.sv", {5}, {26}),
         DuplicateKeyCase("constant_values.sv", {7, 8}, {27, 27}),
         DuplicateKeyCase("instance_overrides.sv", {}, {}),
         DuplicateKeyCase("clean.sv", {}, {}),
