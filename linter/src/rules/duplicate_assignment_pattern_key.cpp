@@ -1,9 +1,11 @@
 #include "rules/duplicate_assignment_pattern_key.h"
 
 #include <Surelog/Common/FileSystem.h>
+#include <Surelog/Library/Library.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
 #include <uhdm/VpiListener.h>
 #include <uhdm/assignment.h>
+#include <uhdm/module_inst.h>
 #include <uhdm/operation.h>
 #include <uhdm/ref_obj.h>
 
@@ -457,12 +459,41 @@ auto NumericSignature(IntegralValue value, std::optional<size_t> indexWidth)
            (!indexWidth && negative ? "-" : "+") + value.bits}};
 }
 
-using PatternLocation = std::tuple<std::filesystem::path, unsigned, unsigned>;
+using PatternLocation =
+    std::tuple<std::string, std::filesystem::path, unsigned, unsigned>;
 
 auto SourcePath(std::string_view path) -> std::filesystem::path {
   std::error_code error;
   auto canonical = std::filesystem::weakly_canonical(path, error);
   return error ? std::filesystem::path(path).lexically_normal() : canonical;
+}
+
+auto EnclosingModule(const SL::FileContent* file, SL::NodeId node)
+    -> SL::NodeId {
+  while (node && file->Type(node) != SL::VObjectType::paModule_declaration) {
+    node = file->Parent(node);
+  }
+  return node;
+}
+
+auto ModuleDefinitionName(const SL::FileContent* file, SL::NodeId module)
+    -> std::string {
+  using enum SL::VObjectType;
+  if (!module || file->getLibrary() == nullptr) {
+    return {};
+  }
+  const auto header = file->Child(module);
+  if (!header || (file->Type(header) != paModule_ansi_header &&
+                  file->Type(header) != paModule_nonansi_header)) {
+    return {};
+  }
+  const auto keyword = file->Child(header);
+  const auto name = keyword ? file->Sibling(keyword) : SL::NodeId{};
+  if (!name || file->Type(name) != slStringConst) {
+    return {};
+  }
+  return std::string(file->getLibrary()->getName()) + "@" +
+         std::string(file->SymName(name));
 }
 
 class PatternContexts : public UHDM::VpiListener {
@@ -473,9 +504,18 @@ class PatternContexts : public UHDM::VpiListener {
         operation->VpiFile().empty()) {
       return;
     }
-    const PatternLocation location{SourcePath(operation->VpiFile()),
-                                   operation->VpiLineNo(),
-                                   operation->VpiColumnNo()};
+    const UHDM::any* owner = operation->VpiParent();
+    while (owner != nullptr && owner->VpiType() != vpiModule) {
+      owner = owner->VpiParent();
+    }
+    const auto* module = any_cast<const UHDM::module_inst*>(owner);
+    if (module == nullptr || module->VpiDefName().empty()) {
+      return;
+    }
+    // Included text can have identical source coordinates in different modules.
+    const PatternLocation location{
+        std::string(module->VpiDefName()), SourcePath(operation->VpiFile()),
+        operation->VpiLineNo(), operation->VpiColumnNo()};
     auto [entry, inserted] = patterns.try_emplace(location, operation);
     if (!inserted && entry->second != operation) {
       entry->second = nullptr;
@@ -515,8 +555,10 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
         }
         const auto path =
             SL::FileSystem::getInstance()->toPath(file->getFileId(node));
+        const auto module = EnclosingModule(file, node);
         const auto match = contexts.patterns.find(
-            {SourcePath(path), file->Line(node), file->Column(node)});
+            {ModuleDefinitionName(file, module), SourcePath(path),
+             file->Line(node), file->Column(node)});
         if (match == contexts.patterns.end() || match->second == nullptr) {
           break;
         }
@@ -525,10 +567,6 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
           break;
         }
         const auto& target = *binding->second;
-        auto module = file->Parent(node);
-        while (module && file->Type(module) != paModule_declaration) {
-          module = file->Parent(module);
-        }
         if (!module || target.VpiFile().empty()) {
           return {};
         }
