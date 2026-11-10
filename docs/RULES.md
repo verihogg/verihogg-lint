@@ -211,4 +211,7 @@
    Instance # of checker # not allowed in procedural code of checker
 
 - `CONSTRUCTS_CROSS_FILE`
-  Language constructs must start and end in the same file
+   Language constructs must start and end in the same file
+
+- `NO_DIRECTIVES_IN_ELEMENT_FILES`
+   Do not use directives in files containing elements
