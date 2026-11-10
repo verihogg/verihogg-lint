@@ -520,8 +520,10 @@ auto NumericSignature(IntegralValue value, std::optional<size_t> indexWidth)
 }
 
 // Both parent walks collect named blocks from the innermost out.
-using NamedBlocks = std::vector<std::string_view>;
-using PatternLocation = std::tuple<std::string, NamedBlocks,
+using BlockIdentity =
+    std::tuple<std::string_view, std::filesystem::path, unsigned, unsigned>;
+using BlockChain = std::vector<BlockIdentity>;
+using PatternLocation = std::tuple<std::string, BlockChain,
                                    std::filesystem::path, unsigned, unsigned>;
 
 auto SourcePath(std::string_view path) -> std::filesystem::path {
@@ -558,10 +560,9 @@ auto ModuleDefinitionName(const SL::FileContent* file, SL::NodeId module)
          std::string(file->SymName(name));
 }
 
-auto AstNamedBlocks(const SL::FileContent* file, SL::NodeId pattern)
-    -> NamedBlocks {
+auto AstBlocks(const SL::FileContent* file, SL::NodeId pattern) -> BlockChain {
   using enum SL::VObjectType;
-  NamedBlocks names;
+  BlockChain blocks;
   for (auto node = file->Parent(pattern);
        node && file->Type(node) != paModule_declaration;
        node = file->Parent(node)) {
@@ -569,11 +570,16 @@ auto AstNamedBlocks(const SL::FileContent* file, SL::NodeId pattern)
     if (type == paSeq_block || type == paPar_block) {
       const auto name = file->Child(node);
       if (name && file->Type(name) == slStringConst) {
-        names.push_back(file->SymName(name));
+        blocks.emplace_back(file->SymName(name), std::filesystem::path{}, 0, 0);
+      } else {
+        const auto path =
+            SL::FileSystem::getInstance()->toPath(file->getFileId(node));
+        blocks.emplace_back(std::string_view{}, SourcePath(path),
+                            file->Line(node), file->Column(node));
       }
     }
   }
-  return names;
+  return blocks;
 }
 
 class PatternContexts : public UHDM::VpiListener {
@@ -584,12 +590,15 @@ class PatternContexts : public UHDM::VpiListener {
         operation->VpiFile().empty()) {
       return;
     }
-    NamedBlocks names;
+    BlockChain blocks;
     const UHDM::any* owner = operation->VpiParent();
     while (owner != nullptr && owner->VpiType() != vpiModule) {
       if (owner->VpiType() == vpiNamedBegin ||
           owner->VpiType() == vpiNamedFork) {
-        names.push_back(owner->VpiName());
+        blocks.emplace_back(owner->VpiName(), std::filesystem::path{}, 0, 0);
+      } else if (owner->VpiType() == vpiBegin || owner->VpiType() == vpiFork) {
+        blocks.emplace_back(std::string_view{}, SourcePath(owner->VpiFile()),
+                            owner->VpiLineNo(), owner->VpiColumnNo());
       }
       owner = owner->VpiParent();
     }
@@ -599,7 +608,7 @@ class PatternContexts : public UHDM::VpiListener {
     }
     // Included text can have identical source coordinates in different modules.
     const PatternLocation location{
-        std::string(module->VpiDefName()), std::move(names),
+        std::string(module->VpiDefName()), std::move(blocks),
         SourcePath(operation->VpiFile()), operation->VpiLineNo(),
         operation->VpiColumnNo()};
     auto [entry, inserted] = patterns.try_emplace(location, operation);
@@ -643,7 +652,7 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
             SL::FileSystem::getInstance()->toPath(file->getFileId(node));
         const auto module = EnclosingModule(file, node);
         const auto match = contexts.patterns.find(
-            {ModuleDefinitionName(file, module), AstNamedBlocks(file, node),
+            {ModuleDefinitionName(file, module), AstBlocks(file, node),
              SourcePath(path), file->Line(node), file->Column(node)});
         if (match == contexts.patterns.end() || match->second == nullptr) {
           break;
