@@ -200,6 +200,8 @@ INSTANTIATE_TEST_SUITE_P(
                          {27, 30, 33, 33, 30, 38, 32, 32, 29, 29, 32, 31, 32}),
         DuplicateKeyCase("qualified_keys.sv", {9, 10}, {48, 56}),
         DuplicateKeyCase("index_types.sv", {5, 7}, {25, 22}),
+        DuplicateKeyCase("typedef_index_types.sv", {18, 19, 21, 23, 25},
+                         {24, 23, 22, 31, 32}),
         DuplicateKeyCase("pattern_contexts.sv", {3, 7, 8}, {32, 27, 28}),
         DuplicateKeyCase("numeric_values.sv",
                          {9, 10, 11, 12, 13, 14, 15, 17, 19, 20, 21, 22},

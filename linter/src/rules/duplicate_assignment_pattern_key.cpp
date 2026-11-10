@@ -1,8 +1,12 @@
 #include "rules/duplicate_assignment_pattern_key.h"
 
 #include <Surelog/Common/FileSystem.h>
+#include <Surelog/Design/DesignComponent.h>
+#include <Surelog/Design/ModuleDefinition.h>
 #include <Surelog/Library/Library.h>
+#include <Surelog/Package/Package.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
+#include <Surelog/Testbench/TypeDef.h>
 #include <uhdm/VpiListener.h>
 #include <uhdm/assignment.h>
 #include <uhdm/module_inst.h>
@@ -782,13 +786,153 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type)
   return std::pair{width, isSigned};
 }
 
+struct IndexTypeReference {
+  std::string_view package;
+  std::string_view name;
+};
+
+auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
+    -> IndexTypeReference {
+  using enum SL::VObjectType;
+  while (node) {
+    const auto type = file->Type(node);
+    if (type == slStringConst) {
+      return {{}, file->SymName(node)};
+    }
+    if (type == paPackage_scope) {
+      const auto package = file->Child(node);
+      const auto name = file->Sibling(node);
+      if (!package || file->Type(package) != slStringConst ||
+          file->Sibling(package) || !name ||
+          file->Type(name) != slStringConst) {
+        return {};
+      }
+      if (const auto select = file->Sibling(name)) {
+        const auto bit = file->Child(select);
+        if (file->Type(select) != paConstant_select || file->Sibling(select) ||
+            !bit || file->Type(bit) != paConstant_bit_select ||
+            file->Child(bit) || file->Sibling(bit)) {
+          return {};
+        }
+      }
+      return {file->SymName(package), file->SymName(name)};
+    }
+    switch (type) {
+      case paData_type:
+      case paConstant_expression:
+      case paConstant_primary:
+      case paPrimary_literal:
+        break;
+      default:
+        return {};
+    }
+    const auto child = file->Child(node);
+    if (!child ||
+        (file->Sibling(child) && file->Type(child) != paPackage_scope)) {
+      return {};
+    }
+    node = child;
+  }
+  return {};
+}
+
+auto IndexTypeScope(const SL::FileContent* file, SL::NodeId declaration)
+    -> const SL::DesignComponent* {
+  using enum SL::VObjectType;
+  for (auto node = file->Parent(declaration); node; node = file->Parent(node)) {
+    switch (file->Type(node)) {
+      case paModule_declaration: {
+        const auto& modules = file->getModuleDefinitions();
+        const auto found = modules.find(ModuleDefinitionName(file, node));
+        return found == modules.end() ? nullptr : found->second;
+      }
+      case paList_of_variable_decl_assignments:
+      case paVariable_declaration:
+      case paData_declaration:
+      case paPackage_or_generate_item_declaration:
+      case paModule_or_generate_item_declaration:
+      case paModule_common_item:
+      case paModule_or_generate_item:
+      case paNon_port_module_item:
+        break;
+      default:
+        // A nested scope may shadow a module typedef.
+        return nullptr;
+    }
+  }
+  return nullptr;
+}
+
+auto FindIndexPackage(std::span<const SL::FileContent* const> sourceFiles,
+                      std::string_view name) -> const SL::Package* {
+  const SL::Package* result = nullptr;
+  for (const auto* file : sourceFiles) {
+    if (file == nullptr) {
+      continue;
+    }
+    for (const auto& [registeredName, package] :
+         file->getPackageDefinitions()) {
+      const auto* library = file->getLibrary();
+      if (registeredName != name &&
+          (library == nullptr ||
+           registeredName !=
+               std::string(library->getName()) + "@" + std::string(name))) {
+        continue;
+      }
+      if (result != nullptr && result != package) {
+        return nullptr;
+      }
+      result = package;
+    }
+  }
+  return result;
+}
+
+auto ResolveIndexAlias(IndexTypeReference reference,
+                       const SL::DesignComponent* scope,
+                       std::span<const SL::FileContent* const> sourceFiles)
+    -> std::optional<size_t> {
+  std::set<const SL::TypeDef*> visited;
+  while (!reference.name.empty()) {
+    if (!reference.package.empty()) {
+      scope = FindIndexPackage(sourceFiles, reference.package);
+    }
+    const auto* alias =
+        scope == nullptr ? nullptr : scope->getTypeDef(reference.name);
+    if (alias == nullptr || alias->isForwardDeclaration() ||
+        !visited.insert(alias).second || alias->getFileContent() == nullptr ||
+        !alias->getDefinitionNode()) {
+      return {};
+    }
+    const auto* file = alias->getFileContent();
+    const auto type = file->Parent(alias->getDefinitionNode());
+    if (!type || file->Type(type) != SL::VObjectType::paData_type) {
+      return {};
+    }
+    const auto declaration = file->Parent(type);
+    const auto name = file->Sibling(type);
+    if (!declaration ||
+        file->Type(declaration) != SL::VObjectType::paType_declaration ||
+        !name || file->SymName(name) != reference.name || file->Sibling(name)) {
+      return {};
+    }
+    if (const auto integral = IntegralType(file, type)) {
+      return integral->first;
+    }
+    reference = ReadIndexTypeReference(file, type);
+  }
+  return {};
+}
+
 struct IndexContext {
   bool isIntegralArray = false;
   std::optional<size_t> width;
 };
 
 auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
-                size_t nested) -> IndexContext {
+                size_t nested,
+                std::span<const SL::FileContent* const> sourceFiles)
+    -> IndexContext {
   using enum SL::VObjectType;
   if (!declaration) {
     return {};
@@ -801,7 +945,16 @@ auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
       return {};
     }
     if (nested == 0) {
-      if (file->Type(kind) == paUnpacked_dimension && file->Child(kind)) {
+      const auto index = file->Child(kind);
+      const auto reference = ReadIndexTypeReference(file, index);
+      if (const auto aliasWidth = ResolveIndexAlias(
+              reference,
+              reference.name.empty() ? nullptr
+                                     : IndexTypeScope(file, declaration),
+              sourceFiles)) {
+        return {true, aliasWidth};
+      }
+      if (file->Type(kind) == paUnpacked_dimension && index) {
         return {true, {}};
       }
       if (file->Type(kind) == paAssociative_dimension) {
@@ -966,8 +1119,9 @@ auto FindPackageValues(std::span<const SL::FileContent* const> sourceFiles)
 
 void CheckPatterns(const SL::FileContent* fileContent,
                    const PatternContexts& contexts,
-                   const PackageValues& packages, SL::ErrorContainer* errors,
-                   SL::SymbolTable* symbols) {
+                   const PackageValues& packages,
+                   std::span<const SL::FileContent* const> sourceFiles,
+                   SL::ErrorContainer* errors, SL::SymbolTable* symbols) {
   if (fileContent == nullptr || errors == nullptr || symbols == nullptr ||
       !fileContent->getRootNode()) {
     return;
@@ -976,7 +1130,8 @@ void CheckPatterns(const SL::FileContent* fileContent,
            fileContent->getRootNode(), SL::VObjectType::paAssignment_pattern)) {
     const auto [declaration, nested] =
         FindArrayDeclaration(fileContent, assignmentPatternNode, contexts);
-    const auto index = ArrayIndex(fileContent, declaration, nested);
+    const auto index =
+        ArrayIndex(fileContent, declaration, nested, sourceFiles);
     const auto constants =
         index.isIntegralArray
             ? LocalConstants(fileContent, assignmentPatternNode, packages)
@@ -1028,6 +1183,7 @@ void CheckDuplicateAssignmentPatternKey(
   }
   const auto packages = FindPackageValues(sourceFiles);
   for (const auto* fileContent : sourceFiles) {
-    CheckPatterns(fileContent, contexts, packages, errors, symbols);
+    CheckPatterns(fileContent, contexts, packages, sourceFiles, errors,
+                  symbols);
   }
 }
