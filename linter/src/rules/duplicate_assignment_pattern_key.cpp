@@ -52,6 +52,8 @@ void AppendKeySignature(const SL::FileContent* fileContent, SL::NodeId node,
 struct IntegralValue {
   std::string bits;  // Least significant bit first.
   bool isSigned;
+  int rightBound = 0;
+  bool ascending = false;
 };
 
 constexpr size_t kMaximumWidth = 65536;
@@ -149,34 +151,6 @@ auto ParseLiteral(std::string spelling) -> std::optional<IntegralValue> {
 using LocalValues = std::map<std::string_view, IntegralValue>;
 using PackageValues = std::map<std::string_view, LocalValues>;
 
-auto FindPackageValue(const SL::FileContent* file, SL::NodeId scope,
-                      const PackageValues& packages) -> const IntegralValue* {
-  using enum SL::VObjectType;
-  const auto package = file->Child(scope);
-  const auto member = file->Sibling(scope);
-  if (!member) {
-    return nullptr;
-  }
-  const auto select = file->Sibling(member);
-  if (!package || file->Type(package) != slStringConst ||
-      file->Sibling(package) || file->Type(member) != slStringConst ||
-      !select || file->Type(select) != paConstant_select ||
-      file->Sibling(select)) {
-    return nullptr;
-  }
-  const auto bitSelect = file->Child(select);
-  if (!bitSelect || file->Type(bitSelect) != paConstant_bit_select ||
-      file->Child(bitSelect) || file->Sibling(bitSelect)) {
-    return nullptr;
-  }
-  const auto packageEntry = packages.find(file->SymName(package));
-  if (packageEntry == packages.end()) {
-    return nullptr;
-  }
-  const auto entry = packageEntry->second.find(file->SymName(member));
-  return entry == packageEntry->second.end() ? nullptr : &entry->second;
-}
-
 struct IntegralExpression {
   IntegralValue value;
   SL::VObjectType operation = SL::VObjectType::slNoType;
@@ -197,6 +171,75 @@ auto IsBitwise(SL::VObjectType operation) -> bool {
          operation == paBinOp_BitwXor;
 }
 
+auto SmallInteger(const IntegralValue& value) -> std::optional<int>;
+
+auto EvaluateIntegral(const SL::FileContent* file, SL::NodeId node,
+                      const LocalValues& values, size_t contextWidth = 0,
+                      const PackageValues& packages = {})
+    -> std::optional<IntegralValue>;
+
+auto ParseConstantReference(const SL::FileContent* file, SL::NodeId first,
+                            const LocalValues& values,
+                            const PackageValues& packages)
+    -> std::optional<IntegralExpression> {
+  using enum SL::VObjectType;
+  const auto* bindings = &values;
+  auto name = first;
+  if (file->Type(first) == paPackage_scope) {
+    const auto package = file->Child(first);
+    if (!package || file->Type(package) != slStringConst ||
+        file->Sibling(package)) {
+      return {};
+    }
+    const auto found = packages.find(file->SymName(package));
+    if (found == packages.end()) {
+      return {};
+    }
+    bindings = &found->second;
+    name = file->Sibling(first);
+  }
+  if (!name || file->Type(name) != slStringConst) {
+    return {};
+  }
+  const auto found = bindings->find(file->SymName(name));
+  if (found == bindings->end()) {
+    return {};
+  }
+  const auto& value = found->second;
+  const auto select = file->Sibling(name);
+  if (!select) {
+    return IntegralExpression{value, slNoType, {}, value.bits.size()};
+  }
+  const auto bit = file->Child(select);
+  if (file->Type(select) != paConstant_select || file->Sibling(select) ||
+      !bit || file->Type(bit) != paConstant_bit_select || file->Sibling(bit)) {
+    return {};
+  }
+  const auto expression = file->Child(bit);
+  if (!expression) {
+    return IntegralExpression{value, slNoType, {}, value.bits.size()};
+  }
+  if (file->Sibling(expression)) {
+    return {};
+  }
+  const auto subscript =
+      EvaluateIntegral(file, expression, values, 0, packages);
+  const auto index = subscript ? SmallInteger(*subscript) : std::nullopt;
+  if (!index) {
+    return {};
+  }
+  const int offset =
+      value.ascending ? value.rightBound - *index : *index - value.rightBound;
+  if (offset < 0 || static_cast<size_t>(offset) >= value.bits.size()) {
+    return {};
+  }
+  return IntegralExpression{
+      {std::string(1, value.bits.at(static_cast<size_t>(offset))), false},
+      slNoType,
+      {},
+      1};
+}
+
 auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
                    const LocalValues& values, const PackageValues& packages)
     -> std::optional<IntegralExpression> {
@@ -214,12 +257,7 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
     return IntegralExpression{std::move(*value), slNoType, {}, width};
   }
   if (type == slStringConst) {
-    const auto entry = values.find(file->SymName(node));
-    if (entry == values.end()) {
-      return {};
-    }
-    return IntegralExpression{
-        entry->second, slNoType, {}, entry->second.bits.size()};
+    return ParseConstantReference(file, node, values, packages);
   }
   switch (type) {
     case paConstant_expression:
@@ -239,12 +277,11 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   if (!second) {
     return ParseIntegral(file, first, values, packages);
   }
-  if (type == paConstant_primary && file->Type(first) == paPackage_scope) {
-    const auto* value = FindPackageValue(file, first, packages);
-    if (!value) {
-      return {};
-    }
-    return IntegralExpression{*value, slNoType, {}, value->bits.size()};
+  if (type == paConstant_primary &&
+      (file->Type(first) == paPackage_scope ||
+       (file->Type(first) == slStringConst &&
+        file->Type(second) == paConstant_select))) {
+    return ParseConstantReference(file, first, values, packages);
   }
   const auto third = file->Sibling(second);
   if (!third && (file->Type(first) == paUnary_Minus ||
@@ -492,8 +529,8 @@ auto EvaluateBits(const IntegralExpression& expression, size_t width,
 }
 
 auto EvaluateIntegral(const SL::FileContent* file, SL::NodeId node,
-                      const LocalValues& values, size_t contextWidth = 0,
-                      const PackageValues& packages = {})
+                      const LocalValues& values, size_t contextWidth,
+                      const PackageValues& packages)
     -> std::optional<IntegralValue> {
   const auto expression = ParseIntegral(file, node, values, packages);
   if (!expression) {
@@ -701,24 +738,31 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
   return {};
 }
 
-auto SmallBound(const SL::FileContent* file, SL::NodeId node)
-    -> std::optional<size_t> {
-  const auto value = EvaluateIntegral(file, node, {});
-  if (!value || (value->isSigned && value->bits.back() == '1')) {
-    return {};
+auto SmallInteger(const IntegralValue& value) -> std::optional<int> {
+  const bool negative = value.isSigned && value.bits.back() == '1';
+  auto magnitude = value.bits;
+  if (negative) {
+    Negate(magnitude);
   }
-  size_t result = 0;
-  for (const auto bit : value->bits | std::views::reverse) {
-    result = result * 2 + (bit == '1' ? 1U : 0U);
-    if (result >= kMaximumWidth) {
+  int result = 0;
+  for (const auto bit : magnitude | std::views::reverse) {
+    result = result * 2 + (bit == '1' ? 1 : 0);
+    if (result >= static_cast<int>(kMaximumWidth)) {
       return {};
     }
   }
-  return result;
+  return negative ? -result : result;
 }
 
+struct IntegralTypeInfo {
+  size_t width;
+  bool isSigned;
+  int rightBound;
+  bool ascending;
+};
+
 auto IntegralType(const SL::FileContent* file, SL::NodeId type)
-    -> std::optional<std::pair<size_t, bool>> {
+    -> std::optional<IntegralTypeInfo> {
   using enum SL::VObjectType;
   if (!type) {
     return {};
@@ -766,6 +810,8 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type)
     isSigned = file->Type(modifier) == paSigning_Signed;
     modifier = file->Sibling(modifier);
   }
+  int rightBound = 0;
+  bool ascending = false;
   if (modifier) {
     if (file->Type(modifier) != paPacked_dimension || file->Sibling(modifier)) {
       return {};
@@ -776,14 +822,23 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type)
     }
     const auto left = file->Child(range);
     const auto right = left ? file->Sibling(left) : SL::NodeId{};
-    const auto first = SmallBound(file, left);
-    const auto last = SmallBound(file, right);
+    const auto leftValue = EvaluateIntegral(file, left, {});
+    const auto rightValue = EvaluateIntegral(file, right, {});
+    const auto first = leftValue ? SmallInteger(*leftValue) : std::nullopt;
+    const auto last = rightValue ? SmallInteger(*rightValue) : std::nullopt;
     if (!first || !last) {
       return {};
     }
-    width = std::max(*first, *last) - std::min(*first, *last) + 1;
+    rightBound = *last;
+    ascending = *first < *last;
+    width =
+        static_cast<size_t>(std::max(*first, *last) - std::min(*first, *last)) +
+        1;
+    if (width > kMaximumWidth) {
+      return {};
+    }
   }
-  return std::pair{width, isSigned};
+  return IntegralTypeInfo{width, isSigned, rightBound, ascending};
 }
 
 struct IndexTypeReference {
@@ -836,31 +891,88 @@ auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
   return {};
 }
 
-auto IndexTypeScope(const SL::FileContent* file, SL::NodeId declaration)
-    -> const SL::DesignComponent* {
+// Stop at scopes whose bindings are not represented by this lookup.
+auto LexicalScope(const SL::FileContent* file, SL::NodeId child) -> SL::NodeId {
   using enum SL::VObjectType;
-  for (auto node = file->Parent(declaration); node; node = file->Parent(node)) {
+  for (auto node = file->Parent(child); node; node = file->Parent(node)) {
     switch (file->Type(node)) {
-      case paModule_declaration: {
-        const auto& modules = file->getModuleDefinitions();
-        const auto found = modules.find(ModuleDefinitionName(file, node));
-        return found == modules.end() ? nullptr : found->second;
-      }
-      case paList_of_variable_decl_assignments:
-      case paVariable_declaration:
-      case paData_declaration:
-      case paPackage_or_generate_item_declaration:
-      case paModule_or_generate_item_declaration:
-      case paModule_common_item:
-      case paModule_or_generate_item:
-      case paNon_port_module_item:
+      case paModule_declaration:
+      case paPackage_declaration:
+      case paSeq_block:
+      case paPar_block:
+        return node;
+      case paFunction_declaration:
+      case paTask_declaration:
+      case paLoop_generate_construct:
+      case paConditional_generate_construct:
+      case paGenerate_region:
+      case paGenerate_begin_end_block:
+      case paClass_declaration:
+        return {};
+      case paLoop_statement:
+        for (auto part = file->Child(node); part; part = file->Sibling(part)) {
+          if (file->Type(part) == paFor_initialization ||
+              file->Type(part) == paFOREACH ||
+              file->Type(part) == paLoop_variables) {
+            return {};
+          }
+        }
         break;
       default:
-        // A nested scope may shadow a module typedef.
-        return nullptr;
+        break;
     }
   }
-  return nullptr;
+  return {};
+}
+
+constexpr std::array kScopedDeclarations{
+    SL::VObjectType::paVariable_decl_assignment,
+    SL::VObjectType::paType_declaration, SL::VObjectType::paParam_assignment};
+
+auto DeclarationName(const SL::FileContent* file, SL::NodeId declaration)
+    -> SL::NodeId {
+  auto name = file->Child(declaration);
+  if (name && file->Type(declaration) == SL::VObjectType::paType_declaration) {
+    name = file->Sibling(name);
+  }
+  return name && file->Type(name) == SL::VObjectType::slStringConst
+             ? name
+             : SL::NodeId{};
+}
+
+auto FindLocalDeclaration(const SL::FileContent* file, SL::NodeId use,
+                          std::string_view name) -> SL::NodeId {
+  using enum SL::VObjectType;
+  for (auto scope = LexicalScope(file, use); scope;
+       scope = LexicalScope(file, scope)) {
+    SL::NodeId result;
+    for (const auto kind : kScopedDeclarations) {
+      for (const auto declaration : file->sl_collect_all(scope, kind)) {
+        const auto identifier = DeclarationName(file, declaration);
+        if (LexicalScope(file, declaration) != scope || !identifier ||
+            file->SymName(identifier) != name) {
+          continue;
+        }
+        if (result) {
+          return {};
+        }
+        result = declaration;
+      }
+    }
+    if (result) {
+      return result;
+    }
+    // Imports and enum members may hide a type from an outer scope.
+    for (const auto kind :
+         {paPackage_import_declaration, paEnum_name_declaration}) {
+      for (const auto declaration : file->sl_collect_all(scope, kind)) {
+        if (LexicalScope(file, declaration) == scope) {
+          return {};
+        }
+      }
+    }
+  }
+  return {};
 }
 
 auto FindIndexPackage(std::span<const SL::FileContent* const> sourceFiles,
@@ -888,38 +1000,42 @@ auto FindIndexPackage(std::span<const SL::FileContent* const> sourceFiles,
   return result;
 }
 
-auto ResolveIndexAlias(IndexTypeReference reference,
-                       const SL::DesignComponent* scope,
+auto ResolveIndexAlias(const SL::FileContent* file, SL::NodeId use,
+                       IndexTypeReference reference,
                        std::span<const SL::FileContent* const> sourceFiles)
     -> std::optional<size_t> {
-  std::set<const SL::TypeDef*> visited;
+  using enum SL::VObjectType;
+  std::set<std::pair<const SL::FileContent*, SL::NodeId>> visited;
   while (!reference.name.empty()) {
+    SL::NodeId declaration;
     if (!reference.package.empty()) {
-      scope = FindIndexPackage(sourceFiles, reference.package);
+      const auto* package = FindIndexPackage(sourceFiles, reference.package);
+      const auto* alias =
+          package ? package->getTypeDef(reference.name) : nullptr;
+      if (!alias || alias->isForwardDeclaration() || !alias->getFileContent() ||
+          !alias->getDefinitionNode()) {
+        return {};
+      }
+      file = alias->getFileContent();
+      declaration = file->Parent(file->Parent(alias->getDefinitionNode()));
+    } else {
+      declaration = FindLocalDeclaration(file, use, reference.name);
     }
-    const auto* alias =
-        scope == nullptr ? nullptr : scope->getTypeDef(reference.name);
-    if (alias == nullptr || alias->isForwardDeclaration() ||
-        !visited.insert(alias).second || alias->getFileContent() == nullptr ||
-        !alias->getDefinitionNode()) {
+    if (!declaration || !visited.emplace(file, declaration).second ||
+        file->Type(declaration) != paType_declaration) {
       return {};
     }
-    const auto* file = alias->getFileContent();
-    const auto type = file->Parent(alias->getDefinitionNode());
-    if (!type || file->Type(type) != SL::VObjectType::paData_type) {
-      return {};
-    }
-    const auto declaration = file->Parent(type);
-    const auto name = file->Sibling(type);
-    if (!declaration ||
-        file->Type(declaration) != SL::VObjectType::paType_declaration ||
-        !name || file->SymName(name) != reference.name || file->Sibling(name)) {
+    const auto type = file->Child(declaration);
+    const auto name = type ? file->Sibling(type) : SL::NodeId{};
+    if (!name || file->Type(type) != paData_type ||
+        file->SymName(name) != reference.name || file->Sibling(name)) {
       return {};
     }
     if (const auto integral = IntegralType(file, type)) {
-      return integral->first;
+      return integral->width;
     }
     reference = ReadIndexTypeReference(file, type);
+    use = declaration;
   }
   return {};
 }
@@ -947,11 +1063,8 @@ auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
     if (nested == 0) {
       const auto index = file->Child(kind);
       const auto reference = ReadIndexTypeReference(file, index);
-      if (const auto aliasWidth = ResolveIndexAlias(
-              reference,
-              reference.name.empty() ? nullptr
-                                     : IndexTypeScope(file, declaration),
-              sourceFiles)) {
+      if (const auto aliasWidth =
+              ResolveIndexAlias(file, declaration, reference, sourceFiles)) {
         return {true, aliasWidth};
       }
       if (file->Type(kind) == paUnpacked_dimension && index) {
@@ -959,7 +1072,7 @@ auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
       }
       if (file->Type(kind) == paAssociative_dimension) {
         if (const auto type = IntegralType(file, file->Child(kind))) {
-          return {true, type->first};
+          return {true, type->width};
         }
       }
       return {};
@@ -978,54 +1091,36 @@ auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
   return {};
 }
 
-auto DeclaredConstants(const SL::FileContent* fileContent, SL::NodeId module,
-                       const PackageValues& packages) -> LocalValues {
-  std::set<std::string_view> declaredNames;
+auto DeclaredConstants(const SL::FileContent* file, SL::NodeId scope,
+                       const PackageValues& packages, LocalValues values = {})
+    -> LocalValues {
+  using enum SL::VObjectType;
   std::map<std::string_view, std::pair<SL::NodeId, SL::NodeId>> definitions;
-  const auto declarations =
-      fileContent->sl_collect_all(module, SL::VObjectType::paParam_assignment);
-  for (const auto declaration : declarations) {
-    const auto name = fileContent->Child(declaration);
-    if (!name || !declaredNames.insert(fileContent->SymName(name)).second) {
-      return {};
-    }
-    auto parent = fileContent->Parent(declaration);
-    while (parent && fileContent->Type(parent) ==
-                         SL::VObjectType::paList_of_param_assignments) {
-      parent = fileContent->Parent(parent);
-    }
-    if (parent &&
-        fileContent->Type(parent) == SL::VObjectType::paParameter_declaration) {
-      continue;
-    }
-    if (!parent || fileContent->Type(parent) !=
-                       SL::VObjectType::paLocal_parameter_declaration) {
-      return {};
-    }
-    for (parent = fileContent->Parent(parent); parent && parent != module;
-         parent = fileContent->Parent(parent)) {
-      switch (fileContent->Type(parent)) {
-        case SL::VObjectType::paPackage_item:
-        case SL::VObjectType::paPackage_or_generate_item_declaration:
-        case SL::VObjectType::paModule_or_generate_item_declaration:
-        case SL::VObjectType::paModule_common_item:
-        case SL::VObjectType::paModule_or_generate_item:
-        case SL::VObjectType::paNon_port_module_item:
-          continue;
-        default:
-          return {};
+  // Hide outer bindings even if the declaration cannot be evaluated.
+  for (const auto kind : kScopedDeclarations) {
+    for (const auto declaration : file->sl_collect_all(scope, kind)) {
+      if (LexicalScope(file, declaration) != scope) {
+        continue;
+      }
+      const auto name = DeclarationName(file, declaration);
+      if (!name) {
+        continue;
+      }
+      const auto spelling = file->SymName(name);
+      values.erase(spelling);
+      if (kind != paParam_assignment) {
+        continue;
+      }
+      const auto list = file->Parent(declaration);
+      const auto parent = list ? file->Parent(list) : SL::NodeId{};
+      const auto expression = file->Sibling(name);
+      if (parent && file->Type(parent) == paLocal_parameter_declaration &&
+          expression) {
+        definitions.emplace(spelling,
+                            std::pair{expression, file->Child(parent)});
       }
     }
-    const auto expression = fileContent->Sibling(name);
-    if (!expression) {
-      continue;
-    }
-    definitions.emplace(
-        fileContent->SymName(name),
-        std::pair{expression, fileContent->Child(fileContent->Parent(
-                                  fileContent->Parent(declaration)))});
   }
-  LocalValues values;
   bool foundConstant = true;
   while (foundConstant) {
     foundConstant = false;
@@ -1034,17 +1129,19 @@ auto DeclaredConstants(const SL::FileContent* fileContent, SL::NodeId module,
         continue;
       }
       const auto [expression, typeNode] = definition;
-      const auto type = IntegralType(fileContent, typeNode);
-      auto value = EvaluateIntegral(fileContent, expression, values,
-                                    type ? type->first : 0, packages);
+      const auto type = IntegralType(file, typeNode);
+      auto value = EvaluateIntegral(file, expression, values,
+                                    type ? type->width : 0, packages);
       if (!value) {
         continue;
       }
       if (type) {
-        value->bits.resize(type->first,
+        value->bits.resize(type->width,
                            value->isSigned ? value->bits.back() : '0');
-        value->isSigned = type->second;
-      } else if (typeNode && fileContent->Child(typeNode)) {
+        value->isSigned = type->isSigned;
+        value->rightBound = type->rightBound;
+        value->ascending = type->ascending;
+      } else if (typeNode && file->Child(typeNode)) {
         continue;
       }
       values.emplace(name, std::move(*value));
@@ -1054,39 +1151,27 @@ auto DeclaredConstants(const SL::FileContent* fileContent, SL::NodeId module,
   return values;
 }
 
-// Resolve only uniquely declared module localparams with independent values.
-auto LocalConstants(const SL::FileContent* fileContent, SL::NodeId pattern,
+auto LocalConstants(const SL::FileContent* file, SL::NodeId pattern,
                     const PackageValues& packages) -> LocalValues {
-  auto module = fileContent->Parent(pattern);
-  for (; module &&
-         fileContent->Type(module) != SL::VObjectType::paModule_declaration;
-       module = fileContent->Parent(module)) {
-    switch (fileContent->Type(module)) {
-      case SL::VObjectType::paFunction_declaration:
-      case SL::VObjectType::paTask_declaration:
-      case SL::VObjectType::paLoop_generate_construct:
-      case SL::VObjectType::paConditional_generate_construct:
-      case SL::VObjectType::paGenerate_region:
-      case SL::VObjectType::paGenerate_begin_end_block:
-      case SL::VObjectType::paClass_declaration:
-        return {};
-      default:
-        break;
+  using enum SL::VObjectType;
+  std::vector<SL::NodeId> scopes;
+  for (auto scope = LexicalScope(file, pattern); scope;
+       scope = LexicalScope(file, scope)) {
+    scopes.push_back(scope);
+    if (file->Type(scope) != paModule_declaration) {
+      continue;
     }
+    if (!file->sl_collect_all(scope, paEnum_name_declaration).empty() ||
+        !file->sl_collect_all(scope, paPackage_import_declaration).empty()) {
+      return {};
+    }
+    LocalValues values;
+    for (const auto enclosing : scopes | std::views::reverse) {
+      values = DeclaredConstants(file, enclosing, packages, std::move(values));
+    }
+    return values;
   }
-  if (!module ||
-      !fileContent
-           ->sl_collect_all(module, SL::VObjectType::paEnum_name_declaration)
-           .empty() ||
-      !fileContent->sl_collect_all(module, SL::VObjectType::paType_declaration)
-           .empty() ||
-      !fileContent
-           ->sl_collect_all(module,
-                            SL::VObjectType::paPackage_import_declaration)
-           .empty()) {
-    return {};
-  }
-  return DeclaredConstants(fileContent, module, packages);
+  return {};
 }
 
 auto FindPackageValues(std::span<const SL::FileContent* const> sourceFiles)
