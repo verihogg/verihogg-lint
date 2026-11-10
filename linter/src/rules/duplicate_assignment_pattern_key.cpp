@@ -156,6 +156,7 @@ struct IntegralExpression {
   SL::VObjectType operation = SL::VObjectType::slNoType;
   std::vector<IntegralExpression> operands;
   size_t width;
+  bool fillsContext = false;
 };
 
 auto IsShift(SL::VObjectType operation) -> bool {
@@ -248,6 +249,10 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   }
   using enum SL::VObjectType;
   const auto type = file->Type(node);
+  if (type == paNumber_Tick0 || type == paNumber_Tick1) {
+    return IntegralExpression{
+        {type == paNumber_Tick1 ? "1" : "0", false}, slNoType, {}, 1, true};
+  }
   if (type == slIntConst) {
     auto value = ParseLiteral(std::string(file->SymName(node)));
     if (!value) {
@@ -463,7 +468,7 @@ auto EvaluateBits(const IntegralExpression& expression, size_t width,
   using enum SL::VObjectType;
   if (expression.operands.empty()) {
     auto bits = expression.value.bits;
-    bits.resize(width, isSigned ? bits.back() : '0');
+    bits.resize(width, expression.fillsContext || isSigned ? bits.back() : '0');
     return bits;
   }
   auto bits = EvaluateBits(expression.operands.front(), width, isSigned);
@@ -1043,6 +1048,7 @@ auto ResolveIndexAlias(const SL::FileContent* file, SL::NodeId use,
 struct IndexContext {
   bool isIntegralArray = false;
   std::optional<size_t> width;
+  bool hasKnownWidthContext = false;
 };
 
 auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
@@ -1065,14 +1071,23 @@ auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
       const auto reference = ReadIndexTypeReference(file, index);
       if (const auto aliasWidth =
               ResolveIndexAlias(file, declaration, reference, sourceFiles)) {
-        return {true, aliasWidth};
+        return {true, aliasWidth, true};
       }
       if (file->Type(kind) == paUnpacked_dimension && index) {
-        return {true, {}};
+        const auto binding =
+            reference.name.empty() || !reference.package.empty()
+                ? SL::NodeId{}
+                : FindLocalDeclaration(file, declaration, reference.name);
+        // Surelog also parses an unqualified typedef name as an unpacked
+        // dimension. Only a value binding establishes a fixed array here.
+        return {true,
+                {},
+                reference.name.empty() ||
+                    (binding && file->Type(binding) != paType_declaration)};
       }
       if (file->Type(kind) == paAssociative_dimension) {
         if (const auto type = IntegralType(file, file->Child(kind))) {
-          return {true, type->width};
+          return {true, type->width, true};
         }
       }
       return {};
@@ -1086,7 +1101,7 @@ auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
   if (nested == 0 && type && file->Type(type) == paData_type &&
       !file->sl_collect_all(type, paPacked_dimension).empty() &&
       IntegralType(file, type)) {
-    return {true, {}};
+    return {true, {}, true};
   }
   return {};
 }
@@ -1237,9 +1252,16 @@ void CheckPatterns(const SL::FileContent* fileContent,
       }
       const auto key = fileContent->Child(patternKey);
       KeySignature signature;
-      if (const auto number =
-              EvaluateIntegral(fileContent, key, constants,
-                               index.width.value_or(0), availablePackages)) {
+      const auto number =
+          EvaluateIntegral(fileContent, key, constants, index.width.value_or(0),
+                           availablePackages);
+      // Do not assume a one-bit context if the index type is unresolved.
+      if (number &&
+          (index.hasKnownWidthContext ||
+           (fileContent->sl_collect_all(key, SL::VObjectType::paNumber_Tick0)
+                .empty() &&
+            fileContent->sl_collect_all(key, SL::VObjectType::paNumber_Tick1)
+                .empty()))) {
         signature = NumericSignature(*number, index.width);
       } else {
         AppendKeySignature(fileContent, key, signature);

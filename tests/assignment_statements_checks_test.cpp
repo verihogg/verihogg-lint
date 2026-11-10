@@ -202,6 +202,8 @@ INSTANTIATE_TEST_SUITE_P(
         DuplicateKeyCase("index_types.sv", {5, 7}, {25, 22}),
         DuplicateKeyCase("typedef_index_types.sv", {18, 19, 21, 23, 25},
                          {24, 23, 22, 31, 32}),
+        DuplicateKeyCase("unbased_literals.sv", {6, 7, 9, 12, 13, 17},
+                         {30, 29, 25, 27, 35, 34}),
         DuplicateKeyCase("scoped_index_types.sv", {10, 11, 12, 20, 22},
                          {29, 30, 32, 24, 23}),
         DuplicateKeyCase("scoped_constants.sv", {8, 10, 11, 16, 18},
