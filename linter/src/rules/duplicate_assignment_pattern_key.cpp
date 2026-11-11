@@ -955,6 +955,10 @@ auto LexicalScope(const SL::FileContent* file, SL::NodeId child) -> SL::NodeId {
       case paGenerate_region:
       case paGenerate_begin_end_block:
       case paClass_declaration:
+      case paInterface_class_declaration:
+      case paInterface_declaration:
+      case paProgram_declaration:
+      case paChecker_declaration:
         return {};
       case paLoop_statement:
         for (auto part = file->Child(node); part; part = file->Sibling(part)) {
@@ -975,7 +979,8 @@ auto LexicalScope(const SL::FileContent* file, SL::NodeId child) -> SL::NodeId {
 constexpr std::array kScopedDeclarations{
     SL::VObjectType::paVariable_decl_assignment,
     SL::VObjectType::paType_declaration, SL::VObjectType::paParam_assignment,
-    SL::VObjectType::paClass_declaration};
+    SL::VObjectType::paClass_declaration,
+    SL::VObjectType::paInterface_class_declaration};
 
 auto DeclarationName(const SL::FileContent* file, SL::NodeId declaration)
     -> SL::NodeId {
@@ -983,7 +988,8 @@ auto DeclarationName(const SL::FileContent* file, SL::NodeId declaration)
   auto name = file->Child(declaration);
   if (name && file->Type(declaration) == paType_declaration) {
     name = file->Sibling(name);
-  } else if (file->Type(declaration) == paClass_declaration) {
+  } else if (file->Type(declaration) == paClass_declaration ||
+             file->Type(declaration) == paInterface_class_declaration) {
     while (name && file->Type(name) != slStringConst) {
       name = file->Sibling(name);
     }
@@ -997,7 +1003,8 @@ auto IsTypeDeclaration(const SL::FileContent* file, SL::NodeId declaration)
     -> bool {
   using enum SL::VObjectType;
   const auto kind = file->Type(declaration);
-  if (kind == paType_declaration || kind == paClass_declaration) {
+  if (kind == paType_declaration || kind == paClass_declaration ||
+      kind == paInterface_class_declaration) {
     return true;
   }
   // Short parameter-port declarations have no Param_assignment wrapper.
@@ -1067,12 +1074,32 @@ class Declarations {
         continue;
       }
       const auto atCompilationUnit = [file](SL::NodeId node) {
-        return !LexicalScope(file, node) && !EnclosingModule(file, node) &&
-               !file->sl_parent(node, paPackage_declaration) &&
-               !file->sl_parent(node, paClass_declaration);
+        // Only declaration wrappers may separate a unit item from Source_text.
+        // An unsupported lexical scope is not the compilation-unit scope.
+        for (auto parent = file->Parent(node); parent;
+             parent = file->Parent(parent)) {
+          switch (file->Type(parent)) {
+            case paData_declaration:
+            case paList_of_param_assignments:
+            case paParameter_declaration:
+            case paLocal_parameter_declaration:
+            case paPackage_import_declaration:
+            case paPackage_or_generate_item_declaration:
+            case paPackage_item:
+              break;
+            case paDescription: {
+              const auto source = file->Parent(parent);
+              return source && file->Type(source) == paSource_text;
+            }
+            default:
+              return false;
+          }
+        }
+        return false;
       };
       for (const auto kind :
-           {paClass_declaration, paType_declaration, paParam_assignment}) {
+           {paClass_declaration, paInterface_class_declaration,
+            paType_declaration, paParam_assignment}) {
         for (const auto declaration :
              file->sl_collect_all(file->getRootNode(), kind)) {
           if (atCompilationUnit(declaration) &&
