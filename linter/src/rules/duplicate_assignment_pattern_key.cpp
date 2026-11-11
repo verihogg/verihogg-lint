@@ -993,6 +993,27 @@ auto DeclarationName(const SL::FileContent* file, SL::NodeId declaration)
              : SL::NodeId{};
 }
 
+auto IsTypeDeclaration(const SL::FileContent* file, SL::NodeId declaration)
+    -> bool {
+  using enum SL::VObjectType;
+  const auto kind = file->Type(declaration);
+  if (kind == paType_declaration || kind == paClass_declaration) {
+    return true;
+  }
+  if (kind != paParam_assignment) {
+    return false;
+  }
+  auto owner = file->Parent(declaration);
+  while (owner && file->Type(owner) == paList_of_param_assignments) {
+    owner = file->Parent(owner);
+  }
+  const auto keyword = owner ? file->Child(owner) : SL::NodeId{};
+  return owner &&
+         (file->Type(owner) == paParameter_declaration ||
+          file->Type(owner) == paLocal_parameter_declaration) &&
+         keyword && file->Type(keyword) == paTYPE;
+}
+
 auto FindIndexPackage(std::span<const SL::FileContent* const> sourceFiles,
                       std::string_view name) -> const SL::Package* {
   const SL::Package* result = nullptr;
@@ -1197,8 +1218,7 @@ class Declarations {
       const auto& declarations = InScope(file, scope);
       if (const auto entry = declarations.find(name);
           entry != declarations.end() &&
-          (!entry->second || file->Type(entry->second) == paType_declaration ||
-           file->Type(entry->second) == paClass_declaration)) {
+          (!entry->second || IsTypeDeclaration(file, entry->second))) {
         return false;
       }
       for (const auto import :
