@@ -139,7 +139,7 @@ auto ParseLiteral(std::string spelling) -> std::optional<IntegralValue> {
     // Unsized decimal values are signed, with room for a positive sign bit.
     width =
         std::max(kMinimumUnsizedWidth,
-                 bits.size() + (apostrophe == std::string_view::npos ? 1 : 0));
+                 bits.size() + (isSigned && radix == kDecimalRadix ? 1 : 0));
   }
   if (width > kMaximumWidth) {
     return {};
@@ -252,6 +252,10 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   if (type == paNumber_Tick0 || type == paNumber_Tick1) {
     return IntegralExpression{
         {type == paNumber_Tick1 ? "1" : "0", false}, slNoType, {}, 1, true};
+  }
+  if (type == paNumber_1Tickb0 || type == paNumber_1Tickb1) {
+    return IntegralExpression{
+        {type == paNumber_1Tickb1 ? "1" : "0", false}, slNoType, {}, 1};
   }
   if (type == slIntConst) {
     auto value = ParseLiteral(std::string(file->SymName(node)));

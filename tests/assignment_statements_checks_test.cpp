@@ -195,6 +195,8 @@ INSTANTIATE_TEST_SUITE_P(
         DuplicateKeyCase("struct_bad.sv", {5, 6, 8}, {5, 5, 5}),
         DuplicateKeyCase("array_bad.sv", {5, 6}, {5, 5}),
         DuplicateKeyCase("signed_literals.sv", {5}, {26}),
+        DuplicateKeyCase("literal_encodings.sv", {5, 6, 9, 11, 13},
+                         {32, 32, 41, 41, 39}),
         DuplicateKeyCase("arithmetic_edges.sv",
                          {4, 6, 7, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19},
                          {27, 30, 33, 33, 30, 38, 32, 32, 29, 29, 32, 31, 32}),
