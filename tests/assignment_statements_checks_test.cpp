@@ -202,6 +202,8 @@ INSTANTIATE_TEST_SUITE_P(
                          {27, 30, 33, 33, 30, 38, 32, 32, 29, 29, 32, 31, 32}),
         DuplicateKeyCase("qualified_keys.sv", {9, 10}, {48, 56}),
         DuplicateKeyCase("type_parameter_shadow.sv", {}, {}),
+        DuplicateKeyCase("type_parameter_unit.sv", {}, {}),
+        DuplicateKeyCase("type_parameter_unit_value.sv", {14, 16}, {16, 19}),
         DuplicateKeyCase("type_parameter_control.sv", {11, 13, 23, 24},
                          {18, 21, 18, 21}),
         DuplicateKeyCase("index_types.sv", {5, 7}, {25, 22}),

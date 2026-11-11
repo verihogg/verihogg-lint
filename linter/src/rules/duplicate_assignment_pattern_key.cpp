@@ -1065,10 +1065,12 @@ class Declarations {
                !file->sl_parent(node, paPackage_declaration) &&
                !file->sl_parent(node, paClass_declaration);
       };
-      for (const auto kind : {paClass_declaration, paType_declaration}) {
+      for (const auto kind :
+           {paClass_declaration, paType_declaration, paParam_assignment}) {
         for (const auto declaration :
              file->sl_collect_all(file->getRootNode(), kind)) {
-          if (atCompilationUnit(declaration)) {
+          if (atCompilationUnit(declaration) &&
+              IsTypeDeclaration(file, declaration)) {
             if (const auto name = DeclarationName(file, declaration)) {
               unitNames_.insert(file->SymName(name));
             }
