@@ -255,9 +255,10 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
     return IntegralExpression{
         {type == paNumber_Tick1 ? "1" : "0", false}, slNoType, {}, 1, true};
   }
-  if (type == paNumber_1Tickb0 || type == paNumber_1Tickb1) {
-    return IntegralExpression{
-        {type == paNumber_1Tickb1 ? "1" : "0", false}, slNoType, {}, 1};
+  if (type == paNumber_1Tickb0 || type == paNumber_1Tickb1 ||
+      type == paNumber_1TickB0 || type == paNumber_1TickB1) {
+    const bool one = type == paNumber_1Tickb1 || type == paNumber_1TickB1;
+    return IntegralExpression{{one ? "1" : "0", false}, slNoType, {}, 1};
   }
   if (type == slIntConst) {
     auto value = ParseLiteral(std::string(file->SymName(node)));

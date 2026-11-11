@@ -11,5 +11,9 @@ module literal_encodings;
     wide = '{('sd4294967296 >>> 1): 10, 2147483648: 20};
     wide = '{('sd4294967296 >>> 1): 10, 64'hffffffff80000000: 20};
     wide = '{('sh80000000 >>> 1): 10, 64'hffffffffc0000000: 20};
+    fixed_values = '{1'B0: 10, 0: 20, default: 0};
+    fixed_values = '{1'B1: 10, 1: 20, default: 0};
+    fixed_values = '{1'B0: 10, 1: 20, default: 0};
+    fixed_values = '{1'B1: 10, 0: 20, default: 0};
   end
 endmodule
