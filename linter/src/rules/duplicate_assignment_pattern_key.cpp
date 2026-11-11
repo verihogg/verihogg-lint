@@ -575,8 +575,8 @@ auto NumericSignature(IntegralValue value, std::optional<size_t> indexWidth)
 using BlockIdentity =
     std::tuple<std::string_view, std::filesystem::path, unsigned, unsigned>;
 using BlockChain = std::vector<BlockIdentity>;
-using PatternLocation = std::tuple<std::string, BlockChain,
-                                   std::filesystem::path, unsigned, unsigned>;
+using ScopedLocation = std::tuple<std::string, BlockChain,
+                                  std::filesystem::path, unsigned, unsigned>;
 
 auto SourcePath(std::string_view path) -> std::filesystem::path {
   std::error_code error;
@@ -634,36 +634,52 @@ auto AstBlocks(const SL::FileContent* file, SL::NodeId pattern) -> BlockChain {
   return blocks;
 }
 
+auto AstLocation(const SL::FileContent* file, SL::NodeId node)
+    -> ScopedLocation {
+  const auto path =
+      SL::FileSystem::getInstance()->toPath(file->getFileId(node));
+  return {ModuleDefinitionName(file, EnclosingModule(file, node)),
+          AstBlocks(file, node), SourcePath(path), file->Line(node),
+          file->Column(node)};
+}
+
+auto UhdmLocation(const UHDM::any& node) -> std::optional<ScopedLocation> {
+  if (node.VpiFile().empty()) {
+    return {};
+  }
+  BlockChain blocks;
+  const UHDM::any* owner = node.VpiParent();
+  while (owner != nullptr && owner->VpiType() != vpiModule) {
+    if (owner->VpiType() == vpiNamedBegin || owner->VpiType() == vpiNamedFork) {
+      blocks.emplace_back(owner->VpiName(), std::filesystem::path{}, 0, 0);
+    } else if (owner->VpiType() == vpiBegin || owner->VpiType() == vpiFork) {
+      blocks.emplace_back(std::string_view{}, SourcePath(owner->VpiFile()),
+                          owner->VpiLineNo(), owner->VpiColumnNo());
+    }
+    owner = owner->VpiParent();
+  }
+  const auto* module = any_cast<const UHDM::module_inst*>(owner);
+  if (module == nullptr || module->VpiDefName().empty()) {
+    return {};
+  }
+  // Two expansions can have the same physical file and source position.
+  return ScopedLocation{std::string(module->VpiDefName()), std::move(blocks),
+                        SourcePath(node.VpiFile()), node.VpiLineNo(),
+                        node.VpiColumnNo()};
+}
+
 class PatternContexts : public UHDM::VpiListener {
  public:
   void enterOperation(const UHDM::operation* operation,
                       vpiHandle /*handle*/) override {
-    if (operation->VpiOpType() != vpiAssignmentPatternOp ||
-        operation->VpiFile().empty()) {
+    if (operation->VpiOpType() != vpiAssignmentPatternOp) {
       return;
     }
-    BlockChain blocks;
-    const UHDM::any* owner = operation->VpiParent();
-    while (owner != nullptr && owner->VpiType() != vpiModule) {
-      if (owner->VpiType() == vpiNamedBegin ||
-          owner->VpiType() == vpiNamedFork) {
-        blocks.emplace_back(owner->VpiName(), std::filesystem::path{}, 0, 0);
-      } else if (owner->VpiType() == vpiBegin || owner->VpiType() == vpiFork) {
-        blocks.emplace_back(std::string_view{}, SourcePath(owner->VpiFile()),
-                            owner->VpiLineNo(), owner->VpiColumnNo());
-      }
-      owner = owner->VpiParent();
-    }
-    const auto* module = any_cast<const UHDM::module_inst*>(owner);
-    if (module == nullptr || module->VpiDefName().empty()) {
+    const auto location = UhdmLocation(*operation);
+    if (!location) {
       return;
     }
-    // Included text can have identical source coordinates in different modules.
-    const PatternLocation location{
-        std::string(module->VpiDefName()), std::move(blocks),
-        SourcePath(operation->VpiFile()), operation->VpiLineNo(),
-        operation->VpiColumnNo()};
-    auto [entry, inserted] = patterns.try_emplace(location, operation);
+    auto [entry, inserted] = patterns.try_emplace(*location, operation);
     if (!inserted && entry->second != operation) {
       entry->second = nullptr;
     }
@@ -685,7 +701,7 @@ class PatternContexts : public UHDM::VpiListener {
     }
   }
 
-  std::map<PatternLocation, const UHDM::operation*> patterns;
+  std::map<ScopedLocation, const UHDM::operation*> patterns;
   std::map<const UHDM::operation*, const UHDM::any*> targets;
 };
 class Declarations;
@@ -708,12 +724,7 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
         if (node != pattern) {
           ++nested;
         }
-        const auto path =
-            SL::FileSystem::getInstance()->toPath(file->getFileId(node));
-        const auto module = EnclosingModule(file, node);
-        const auto match = contexts.patterns.find(
-            {ModuleDefinitionName(file, module), AstBlocks(file, node),
-             SourcePath(path), file->Line(node), file->Column(node)});
+        const auto match = contexts.patterns.find(AstLocation(file, node));
         if (match == contexts.patterns.end() || match->second == nullptr) {
           break;
         }
@@ -722,7 +733,9 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
           break;
         }
         const auto& target = *binding->second;
-        if (!module || target.VpiFile().empty()) {
+        const auto module = EnclosingModule(file, node);
+        const auto targetLocation = UhdmLocation(target);
+        if (!module || !targetLocation) {
           return {};
         }
         SL::NodeId found;
@@ -730,9 +743,7 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
              file->sl_collect_all(module, paVariable_decl_assignment)) {
           const auto name = file->Child(declaration);
           if (name && file->SymName(name) == target.VpiName() &&
-              file->Line(declaration) == target.VpiLineNo() &&
-              SourcePath(SL::FileSystem::getInstance()->toPath(file->getFileId(
-                  declaration))) == SourcePath(target.VpiFile())) {
+              AstLocation(file, declaration) == *targetLocation) {
             if (found) {
               return {};
             }
