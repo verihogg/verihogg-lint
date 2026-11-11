@@ -67,3 +67,9 @@ module explicit_no_default #(parameter type p);
     b = '{p::K: 10, 1: 20, default: 0};
   end
 endmodule
+
+module required_type_arguments;
+  short_no_default #(.p(C)) single_type();
+  short_list_no_default #(.Other(int), .p(C)) type_list();
+  explicit_no_default #(.p(C)) explicit_type();
+endmodule
