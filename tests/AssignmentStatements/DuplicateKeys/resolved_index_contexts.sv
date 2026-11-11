@@ -68,3 +68,13 @@ module shadowed_package_qualifier;
     fixed_values = '{pattern_context_types::WIDTH: 10, 4: 20, default: 0};
   end
 endmodule
+
+module unrelated_package_import;
+  import pattern_context_types::Index;
+  int pattern_context_types;
+  int values[8];
+  initial begin
+    values = '{pattern_context_types::WIDTH: 10, 4: 20, default: 0};
+    values = '{pattern_context_types::WIDTH: 10, 5: 20, default: 0};
+  end
+endmodule

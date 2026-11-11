@@ -1017,6 +1017,17 @@ auto FindIndexPackage(std::span<const SL::FileContent* const> sourceFiles,
   return result;
 }
 
+auto ImportedName(const SL::FileContent* file, SL::NodeId import)
+    -> std::optional<std::string_view> {
+  const auto package = file->Child(import);
+  const auto name = package ? file->Sibling(package) : SL::NodeId{};
+  if (name && file->Type(name) == SL::VObjectType::slStringConst &&
+      !file->Sibling(name)) {
+    return file->SymName(name);
+  }
+  return {};
+}
+
 class Declarations {
  public:
   explicit Declarations(std::span<const SL::FileContent* const> files)
@@ -1037,14 +1048,21 @@ class Declarations {
              file->sl_collect_all(file->getRootNode(), kind)) {
           if (atCompilationUnit(declaration)) {
             if (const auto name = DeclarationName(file, declaration)) {
-              unitTypeNames_.insert(file->SymName(name));
+              unitNames_.insert(file->SymName(name));
             }
           }
         }
       }
-      for (const auto import : file->sl_collect_all(
-               file->getRootNode(), paPackage_import_declaration)) {
-        unitImports_ = unitImports_ || atCompilationUnit(import);
+      for (const auto import :
+           file->sl_collect_all(file->getRootNode(), paPackage_import_item)) {
+        if (!atCompilationUnit(import)) {
+          continue;
+        }
+        if (const auto name = ImportedName(file, import)) {
+          unitNames_.insert(*name);
+        } else {
+          unitWildcardImport_ = true;
+        }
       }
       for (const auto package :
            file->sl_collect_all(file->getRootNode(), paPackage_declaration)) {
@@ -1168,16 +1186,28 @@ class Declarations {
   auto PackageIsVisible(const SL::FileContent* file, SL::NodeId use,
                         std::string_view name) -> bool {
     using enum SL::VObjectType;
-    if (unitImports_ || unitTypeNames_.contains(name)) {
+    if (unitWildcardImport_ || unitNames_.contains(name)) {
       return false;
     }
     for (auto scope = LexicalScope(file, use); scope;
          scope = LexicalScope(file, scope)) {
       // The grammar can use class qualification for a package reference.
       // A visible declaration or import can change what the prefix denotes.
-      if (InScope(file, scope).contains(name) ||
-          HasDeclaration(file, scope, paPackage_import_declaration)) {
+      const auto& declarations = InScope(file, scope);
+      if (const auto entry = declarations.find(name);
+          entry != declarations.end() &&
+          (!entry->second || file->Type(entry->second) == paType_declaration ||
+           file->Type(entry->second) == paClass_declaration)) {
         return false;
+      }
+      for (const auto import :
+           file->sl_collect_all(scope, paPackage_import_item)) {
+        if (LexicalScope(file, import) == scope) {
+          const auto imported = ImportedName(file, import);
+          if (!imported || *imported == name) {
+            return false;
+          }
+        }
       }
       if (file->Type(scope) == paModule_declaration ||
           file->Type(scope) == paPackage_declaration) {
@@ -1298,8 +1328,8 @@ class Declarations {
   std::map<Site, LocalValues> values_;
   LocalValues empty_;
   PackageValues packages_;
-  std::set<std::string_view> unitTypeNames_;
-  bool unitImports_ = false;
+  std::set<std::string_view> unitNames_;
+  bool unitWildcardImport_ = false;
 };
 
 auto FindSelectedDeclaration(const SL::FileContent* file, SL::NodeId assignment,
