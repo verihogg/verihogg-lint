@@ -1000,6 +1000,12 @@ auto IsTypeDeclaration(const SL::FileContent* file, SL::NodeId declaration)
   if (kind == paType_declaration || kind == paClass_declaration) {
     return true;
   }
+  // Short parameter-port declarations have no Param_assignment wrapper.
+  // Their identifiers are direct children of List_of_type_assignments.
+  if (kind == slStringConst) {
+    const auto parent = file->Parent(declaration);
+    return parent && file->Type(parent) == paList_of_type_assignments;
+  }
   if (kind != paParam_assignment) {
     return false;
   }
@@ -1254,15 +1260,30 @@ class Declarations {
       -> const Bindings& {
     auto [entry, inserted] = bindings_.try_emplace({file, scope});
     if (inserted) {
+      const auto bind = [&](SL::NodeId name, SL::NodeId declaration) {
+        auto [binding, unique] =
+            entry->second.try_emplace(file->SymName(name), declaration);
+        if (!unique) {
+          binding->second = {};
+        }
+      };
       for (const auto kind : kScopedDeclarations) {
         for (const auto declaration : file->sl_collect_all(scope, kind)) {
           const auto name = DeclarationName(file, declaration);
           if (name && LexicalScope(file, declaration) == scope) {
-            auto [binding, unique] =
-                entry->second.try_emplace(file->SymName(name), declaration);
-            if (!unique) {
-              binding->second = {};
-            }
+            bind(name, declaration);
+          }
+        }
+      }
+      for (const auto list : file->sl_collect_all(
+               scope, SL::VObjectType::paList_of_type_assignments)) {
+        if (LexicalScope(file, list) != scope) {
+          continue;
+        }
+        for (auto name = file->Child(list); name; name = file->Sibling(name)) {
+          if (file->Type(name) == SL::VObjectType::slStringConst) {
+            // Visit only declared names, never references inside default types.
+            bind(name, name);
           }
         }
       }
