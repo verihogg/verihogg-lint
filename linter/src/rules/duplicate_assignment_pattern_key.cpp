@@ -707,15 +707,33 @@ class PatternContexts : public UHDM::VpiListener {
 };
 class Declarations;
 
+struct PatternTarget {
+  SL::NodeId declaration;
+  size_t nested = 0;
+  SL::NodeId explicitType = {};
+};
+
+auto TypedPatternBody(const SL::FileContent* file, SL::NodeId cast)
+    -> SL::NodeId {
+  using enum SL::VObjectType;
+  if (!cast || file->Type(cast) != paCast) {
+    return {};
+  }
+  const auto type = file->Child(cast);
+  const auto body = type ? file->Sibling(type) : SL::NodeId{};
+  return type && file->Type(type) == paCasting_type && body &&
+                 file->Type(body) == paConcatenation && !file->Sibling(body)
+             ? body
+             : SL::NodeId{};
+}
+
 auto FindSelectedDeclaration(const SL::FileContent* file, SL::NodeId assignment,
                              SL::NodeId rhs, size_t nested,
-                             Declarations& declarations)
-    -> std::pair<SL::NodeId, size_t>;
+                             Declarations& declarations) -> PatternTarget;
 
 auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
                           const PatternContexts& contexts,
-                          Declarations& declarations)
-    -> std::pair<SL::NodeId, size_t> {
+                          Declarations& declarations) -> PatternTarget {
   using enum SL::VObjectType;
   size_t nested = 0;
   SL::NodeId previous;
@@ -740,21 +758,37 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
           return {};
         }
         SL::NodeId found;
-        for (const auto declaration :
-             file->sl_collect_all(module, paVariable_decl_assignment)) {
-          const auto name = file->Child(declaration);
-          if (name && file->SymName(name) == target.VpiName() &&
-              AstLocation(file, declaration) == *targetLocation) {
-            if (found) {
-              return {};
+        for (const auto kind :
+             {paVariable_decl_assignment, paNet_decl_assignment}) {
+          for (const auto declaration : file->sl_collect_all(module, kind)) {
+            const auto name = file->Child(declaration);
+            if (name && file->SymName(name) == target.VpiName() &&
+                AstLocation(file, declaration) == *targetLocation) {
+              if (found) {
+                return {};
+              }
+              found = declaration;
             }
-            found = declaration;
           }
         }
         return {found, nested};
       }
       case paVariable_decl_assignment:
+      case paNet_decl_assignment:
         return {node, nested};
+      case paConcatenation:
+        if (TypedPatternBody(file, file->Parent(node)) != node) {
+          return {};
+        }
+        if (node != pattern) {
+          ++nested;
+        }
+        break;
+      case paCast:
+        if (TypedPatternBody(file, node) == previous) {
+          return {{}, nested, file->Child(node)};
+        }
+        return {};
       case paOperator_assignment:
       case paNonblocking_assignment:
         return FindSelectedDeclaration(file, node, previous, nested,
@@ -807,10 +841,11 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
   if (file->Type(type) == paData_type_or_implicit) {
     type = file->Child(type);
   }
-  if (!type || file->Type(type) != paData_type) {
+  if (!type) {
     return {};
   }
-  const auto base = file->Child(type);
+  const bool wrapped = file->Type(type) == paData_type;
+  const auto base = wrapped ? file->Child(type) : type;
   if (!base) {
     return {};
   }
@@ -845,13 +880,16 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
     default:
       return {};
   }
-  auto modifier = file->Sibling(base);
+  const bool atom = file->Type(base) != paIntVec_TypeBit &&
+                    file->Type(base) != paIntVec_TypeLogic &&
+                    file->Type(base) != paIntVec_TypeReg;
+  auto modifier = wrapped ? file->Sibling(base) : SL::NodeId{};
   if (modifier && (file->Type(modifier) == paSigning_Signed ||
                    file->Type(modifier) == paSigning_Unsigned)) {
     isSigned = file->Type(modifier) == paSigning_Signed;
     modifier = file->Sibling(modifier);
   }
-  IntegralTypeInfo result{width, isSigned, 0};
+  IntegralTypeInfo result{width, isSigned, 0, false, atom ? size_t{1} : 0};
   for (; modifier; modifier = file->Sibling(modifier)) {
     if (file->Type(modifier) != paPacked_dimension) {
       return {};
@@ -882,6 +920,16 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
   }
   return result;
 }
+
+struct TypeDimension {
+  const SL::FileContent* file;
+  SL::NodeId node;
+};
+
+struct ResolvedArrayType {
+  std::vector<TypeDimension> dimensions;
+  std::optional<IntegralTypeInfo> integral;
+};
 
 struct IndexTypeReference {
   std::string_view package;
@@ -920,6 +968,11 @@ auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
     }
     switch (type) {
       case paData_type:
+      case paData_type_or_implicit:
+      case paCasting_type:
+      case paSimple_type:
+      case paPs_type_identifier:
+      case paInteger_type:
       case paConstant_param_expression:
       case paConstant_mintypmax_expression:
       case paConstant_expression:
@@ -980,7 +1033,9 @@ auto LexicalScope(const SL::FileContent* file, SL::NodeId child) -> SL::NodeId {
 
 constexpr std::array kScopedDeclarations{
     SL::VObjectType::paVariable_decl_assignment,
-    SL::VObjectType::paType_declaration, SL::VObjectType::paParam_assignment,
+    SL::VObjectType::paNet_decl_assignment,
+    SL::VObjectType::paType_declaration,
+    SL::VObjectType::paParam_assignment,
     SL::VObjectType::paClass_declaration,
     SL::VObjectType::paInterface_class_declaration};
 
@@ -1224,7 +1279,14 @@ class Declarations {
 
   auto ResolveType(const SL::FileContent* file, SL::NodeId node)
       -> std::optional<IntegralTypeInfo> {
+    auto type = ResolveArrayType(file, node);
+    return type.dimensions.empty() ? type.integral : std::nullopt;
+  }
+
+  auto ResolveArrayType(const SL::FileContent* file, SL::NodeId node)
+      -> ResolvedArrayType {
     using enum SL::VObjectType;
+    ResolvedArrayType result;
     if (node && file->Type(node) == paData_type_or_implicit) {
       node = file->Child(node);
     }
@@ -1232,35 +1294,49 @@ class Declarations {
     while (node && visited.emplace(file, node).second) {
       const auto reference = ReadIndexTypeReference(file, node);
       if (reference.name.empty()) {
-        return IntegralType(file, node, ConstantsAt(file, node),
-                            PackageLookupAt(file, node));
+        // A bare casting type may wrap a builtin integer atom.
+        while (node && (file->Type(node) == paCasting_type ||
+                        file->Type(node) == paSimple_type ||
+                        file->Type(node) == paInteger_type)) {
+          node = file->Child(node);
+        }
+        result.integral = IntegralType(file, node, ConstantsAt(file, node),
+                                       PackageLookupAt(file, node));
+        return result;
       }
       SL::NodeId declaration;
       if (reference.package.empty()) {
         declaration = Find(file, node, reference.name);
       } else {
         if (!PackageIsVisible(file, node, reference.package)) {
-          return {};
+          return result;
         }
         const auto* package = FindIndexPackage(files_, reference.package);
         const auto* alias =
             package ? package->getTypeDef(reference.name) : nullptr;
         if (!alias || alias->isForwardDeclaration() ||
             !alias->getFileContent() || !alias->getDefinitionNode()) {
-          return {};
+          return result;
         }
         file = alias->getFileContent();
         declaration = file->Parent(file->Parent(alias->getDefinitionNode()));
       }
       if (!declaration) {
-        return {};
+        return result;
       }
       if (file->Type(declaration) == paType_declaration) {
         node = file->Child(declaration);
         const auto name = node ? file->Sibling(node) : SL::NodeId{};
         if (!name || file->Type(node) != paData_type ||
-            file->SymName(name) != reference.name || file->Sibling(name)) {
-          return {};
+            file->SymName(name) != reference.name) {
+          return result;
+        }
+        for (auto dimension = file->Sibling(name); dimension;
+             dimension = file->Sibling(dimension)) {
+          if (file->Type(dimension) != paVariable_dimension) {
+            return result;
+          }
+          result.dimensions.push_back({file, dimension});
         }
       } else if (IsTypeDeclaration(file, declaration) &&
                  IsLocalParameter(file, declaration)) {
@@ -1274,14 +1350,14 @@ class Declarations {
         }
         if (!node || (file->Type(declaration) == slStringConst &&
                       file->Type(node) != paData_type)) {
-          return {};
+          return result;
         }
       } else {
         // A replaceable type parameter has no single known default here.
-        return {};
+        return result;
       }
     }
-    return {};
+    return result;
   }
 
   auto IsPackageConstant(const SL::FileContent* file, SL::NodeId use,
@@ -1479,8 +1555,7 @@ class Declarations {
 
 auto FindSelectedDeclaration(const SL::FileContent* file, SL::NodeId assignment,
                              SL::NodeId rhs, size_t nested,
-                             Declarations& declarations)
-    -> std::pair<SL::NodeId, size_t> {
+                             Declarations& declarations) -> PatternTarget {
   using enum SL::VObjectType;
   const auto lhs = file->Child(assignment);
   if (!lhs || file->Type(lhs) != paVariable_lvalue || file->Sibling(rhs)) {
@@ -1517,9 +1592,11 @@ auto FindSelectedDeclaration(const SL::FileContent* file, SL::NodeId assignment,
     ++nested;
   }
   const auto declaration = declarations.Find(file, lhs, file->SymName(name));
-  return declaration && file->Type(declaration) == paVariable_decl_assignment
-             ? std::pair{declaration, nested}
-             : std::pair<SL::NodeId, size_t>{};
+  return declaration &&
+                 (file->Type(declaration) == paVariable_decl_assignment ||
+                  file->Type(declaration) == paNet_decl_assignment)
+             ? PatternTarget{declaration, nested, {}}
+             : PatternTarget{};
 }
 
 struct FixedArrayIndex {};
@@ -1534,51 +1611,102 @@ enum class UnknownIndex : std::uint8_t {
 using IndexContext =
     std::variant<UnknownIndex, FixedArrayIndex, AssociativeArrayIndex>;
 
-auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
-                size_t nested, Declarations& declarations) -> IndexContext {
+// Distinguish an ambiguous type name from a definite value expression.
+auto MayNameIndexType(const SL::FileContent* file, SL::NodeId node) -> bool {
   using enum SL::VObjectType;
-  if (!declaration) {
-    return UnknownIndex::UnboundTarget;
+  while (node) {
+    const auto kind = file->Type(node);
+    if (kind == slStringConst || kind == paPackage_scope ||
+        kind == paClass_scope) {
+      return true;
+    }
+    if (kind != paConstant_expression && kind != paConstant_primary &&
+        kind != paPrimary_literal) {
+      return false;
+    }
+    const auto child = file->Child(node);
+    const auto next = child ? file->Sibling(child) : SL::NodeId{};
+    if (next) {
+      if (file->Type(child) == paPackage_scope ||
+          file->Type(child) == paClass_scope) {
+        return true;
+      }
+      const auto bit = file->Child(next);
+      return file->Type(child) == slStringConst &&
+             file->Type(next) == paConstant_select && bit &&
+             file->Type(bit) == paConstant_bit_select && !file->Child(bit) &&
+             !file->Sibling(bit) && !file->Sibling(next);
+    }
+    node = child;
   }
-  const auto name = file->Child(declaration);
-  auto dimension = name ? file->Sibling(name) : SL::NodeId{};
-  while (dimension && file->Type(dimension) == paVariable_dimension) {
-    const auto kind = file->Child(dimension);
-    if (!kind) {
-      return UnknownIndex::UnresolvedDimension;
-    }
-    if (nested == 0) {
-      const auto index = file->Child(kind);
-      if (const auto type = declarations.ResolveType(file, index)) {
-        return AssociativeArrayIndex{*type};
-      }
-      if (file->Type(kind) == paUnpacked_dimension && index) {
-        const auto reference = ReadIndexTypeReference(file, index);
-        if (reference.name.empty() &&
-            (file->Type(index) == paConstant_expression ||
-             file->Type(index) == paConstant_range)) {
-          return FixedArrayIndex{};
-        }
-        const auto binding =
-            reference.name.empty() || !reference.package.empty()
-                ? SL::NodeId{}
-                : declarations.Find(file, index, reference.name);
-        if ((binding && file->Type(binding) == paParam_assignment &&
-             !IsTypeDeclaration(file, binding)) ||
-            declarations.IsPackageConstant(file, index, reference)) {
-          return FixedArrayIndex{};
-        }
-      }
-      return UnknownIndex::UnresolvedDimension;
-    }
+  return false;
+}
+
+auto DimensionIndex(const SL::FileContent* file, SL::NodeId dimension,
+                    size_t& nested, Declarations& declarations)
+    -> std::optional<IndexContext> {
+  using enum SL::VObjectType;
+  if (nested != 0) {
     --nested;
-    dimension = file->Sibling(dimension);
+    return {};
   }
-  const auto list = file->Parent(declaration);
-  const auto owner = list ? file->Parent(list) : SL::NodeId{};
-  const auto typeNode = owner ? file->Child(owner) : SL::NodeId{};
-  if (const auto type = declarations.ResolveType(file, typeNode);
-      type && nested < type->dimensions) {
+  const auto kind = file->Type(dimension) == paVariable_dimension
+                        ? file->Child(dimension)
+                        : dimension;
+  const auto index = kind ? file->Child(kind) : SL::NodeId{};
+  if (!kind || !index) {
+    return UnknownIndex::UnresolvedDimension;
+  }
+  if (const auto type = declarations.ResolveType(file, index)) {
+    return AssociativeArrayIndex{*type};
+  }
+  if (file->Type(kind) == paUnpacked_dimension) {
+    const auto reference = ReadIndexTypeReference(file, index);
+    const auto binding = reference.name.empty() || !reference.package.empty()
+                             ? SL::NodeId{}
+                             : declarations.Find(file, index, reference.name);
+    if (file->Type(index) == paConstant_range ||
+        !MayNameIndexType(file, index) ||
+        (binding && file->Type(binding) == paParam_assignment &&
+         !IsTypeDeclaration(file, binding)) ||
+        declarations.IsPackageConstant(file, index, reference)) {
+      return FixedArrayIndex{};
+    }
+  }
+  return UnknownIndex::UnresolvedDimension;
+}
+
+auto ArrayIndex(const SL::FileContent* file, const PatternTarget& target,
+                Declarations& declarations) -> IndexContext {
+  using enum SL::VObjectType;
+  auto nested = target.nested;
+  auto typeNode = target.explicitType;
+  if (!typeNode) {
+    const auto declaration = target.declaration;
+    if (!declaration) {
+      return UnknownIndex::UnboundTarget;
+    }
+    const auto name = file->Child(declaration);
+    for (auto dimension = name ? file->Sibling(name) : SL::NodeId{};
+         dimension && (file->Type(dimension) == paVariable_dimension ||
+                       file->Type(dimension) == paUnpacked_dimension);
+         dimension = file->Sibling(dimension)) {
+      if (auto index = DimensionIndex(file, dimension, nested, declarations)) {
+        return *index;
+      }
+    }
+    const auto list = file->Parent(declaration);
+    const auto owner = list ? file->Parent(list) : SL::NodeId{};
+    typeNode = owner ? file->Child(owner) : SL::NodeId{};
+  }
+  const auto type = declarations.ResolveArrayType(file, typeNode);
+  for (const auto& dimension : type.dimensions) {
+    if (auto index = DimensionIndex(dimension.file, dimension.node, nested,
+                                    declarations)) {
+      return *index;
+    }
+  }
+  if (type.integral && nested < type.integral->dimensions) {
     return FixedArrayIndex{};
   }
   return UnknownIndex::UnsupportedType;
@@ -1599,43 +1727,57 @@ auto EvaluatedKey(const SL::FileContent* file, SL::NodeId key,
   return {};
 }
 
-void CheckPatterns(const SL::FileContent* fileContent,
-                   const PatternContexts& contexts, Declarations& declarations,
-                   SL::ErrorContainer* errors, SL::SymbolTable* symbols) {
-  if (fileContent == nullptr || errors == nullptr || symbols == nullptr ||
-      !fileContent->getRootNode()) {
+void CheckPattern(const SL::FileContent* file, SL::NodeId pattern,
+                  const PatternContexts& contexts, Declarations& declarations,
+                  SL::ErrorContainer* errors, SL::SymbolTable* symbols) {
+  const auto target =
+      FindArrayDeclaration(file, pattern, contexts, declarations);
+  const auto index = ArrayIndex(file, target, declarations);
+  std::set<KeySignature> seenKeys;
+  // Only direct keys belong here; each nested pattern is checked separately.
+  for (auto label = file->Child(pattern); label; label = file->Sibling(label)) {
+    const auto kind = file->Type(label);
+    const auto key = file->Child(label);
+    const bool typedLabel = kind == SL::VObjectType::paArray_member_label;
+    if (kind != SL::VObjectType::paStructure_pattern_key &&
+        kind != SL::VObjectType::paArray_pattern_key && !typedLabel) {
+      continue;
+    }
+    if (!key && !typedLabel) {
+      continue;
+    }
+    KeySignature signature;
+    if (!key) {
+      // Surelog represents a typed pattern's default label without a child.
+      signature.emplace_back(SL::VObjectType::paArray_member_label, "default");
+    } else if (auto evaluated = EvaluatedKey(file, key, index, declarations)) {
+      signature = std::move(*evaluated);
+    } else {
+      AppendKeySignature(file, key, signature);
+    }
+    if (!seenKeys.insert(std::move(signature)).second) {
+      ReportError(file, label, "",
+                  verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY, errors,
+                  symbols);
+    }
+  }
+}
+
+void CheckPatterns(const SL::FileContent* file, const PatternContexts& contexts,
+                   Declarations& declarations, SL::ErrorContainer* errors,
+                   SL::SymbolTable* symbols) {
+  if (file == nullptr || errors == nullptr || symbols == nullptr ||
+      !file->getRootNode()) {
     return;
   }
-  for (const auto assignmentPatternNode : fileContent->sl_collect_all(
-           fileContent->getRootNode(), SL::VObjectType::paAssignment_pattern)) {
-    const auto [declaration, nested] = FindArrayDeclaration(
-        fileContent, assignmentPatternNode, contexts, declarations);
-    const auto index =
-        ArrayIndex(fileContent, declaration, nested, declarations);
-    std::set<KeySignature> seenKeys;
-    // Only direct children belong to this pattern; nested patterns are
-    // checked separately by the outer traversal.
-    for (auto patternKey = fileContent->Child(assignmentPatternNode);
-         patternKey; patternKey = fileContent->Sibling(patternKey)) {
-      const auto kType = fileContent->Type(patternKey);
-      if ((kType != SL::VObjectType::paStructure_pattern_key &&
-           kType != SL::VObjectType::paArray_pattern_key) ||
-          !fileContent->Child(patternKey)) {
-        continue;
-      }
-      const auto key = fileContent->Child(patternKey);
-      KeySignature signature;
-      if (auto evaluated =
-              EvaluatedKey(fileContent, key, index, declarations)) {
-        signature = std::move(*evaluated);
-      } else {
-        AppendKeySignature(fileContent, key, signature);
-      }
-      if (!seenKeys.insert(std::move(signature)).second) {
-        ReportError(fileContent, patternKey, "",
-                    verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY,
-                    errors, symbols);
-      }
+  for (const auto pattern : file->sl_collect_all(
+           file->getRootNode(), SL::VObjectType::paAssignment_pattern)) {
+    CheckPattern(file, pattern, contexts, declarations, errors, symbols);
+  }
+  for (const auto cast :
+       file->sl_collect_all(file->getRootNode(), SL::VObjectType::paCast)) {
+    if (const auto body = TypedPatternBody(file, cast)) {
+      CheckPattern(file, body, contexts, declarations, errors, symbols);
     }
   }
 }
