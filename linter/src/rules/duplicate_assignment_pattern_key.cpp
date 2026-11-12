@@ -920,6 +920,8 @@ auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
     }
     switch (type) {
       case paData_type:
+      case paConstant_param_expression:
+      case paConstant_mintypmax_expression:
       case paConstant_expression:
       case paConstant_primary:
       case paPrimary_literal:
@@ -1025,6 +1027,59 @@ auto IsTypeDeclaration(const SL::FileContent* file, SL::NodeId declaration)
          (file->Type(owner) == paParameter_declaration ||
           file->Type(owner) == paLocal_parameter_declaration) &&
          keyword && file->Type(keyword) == paTYPE;
+}
+
+auto ParameterOwner(const SL::FileContent* file, SL::NodeId declaration)
+    -> SL::NodeId {
+  const auto list = file->Parent(declaration);
+  return list ? file->Parent(list) : SL::NodeId{};
+}
+
+auto IsLocalParameter(const SL::FileContent* file, SL::NodeId declaration)
+    -> bool {
+  using enum SL::VObjectType;
+  const auto owner = ParameterOwner(file, declaration);
+  if (!owner) {
+    return false;
+  }
+  if (file->Type(owner) == paLocal_parameter_declaration) {
+    return true;
+  }
+  if (file->Type(owner) == paParameter_declaration) {
+    const auto parent = file->Parent(owner);
+    if (parent && file->Type(parent) == paParameter_port_declaration) {
+      return false;
+    }
+    const auto scope = LexicalScope(file, declaration);
+    if (!scope) {
+      return false;
+    }
+    if (file->Type(scope) != paModule_declaration) {
+      return true;
+    }
+    // A parameter port list makes body parameters local, including #().
+    const auto header = file->Child(scope);
+    return header &&
+           !file->sl_collect_all(header, paParameter_port_list).empty();
+  }
+  if (file->Type(owner) != paParameter_port_declaration) {
+    return false;
+  }
+  bool local = false;
+  const auto ports = file->Parent(owner);
+  for (auto port = ports ? file->Child(ports) : SL::NodeId{}; port;
+       port = file->Sibling(port)) {
+    const auto child = file->Child(port);
+    if (child && file->Type(child) == paLocal_parameter_declaration) {
+      local = true;
+    } else if (child && file->Type(child) == paParameter_declaration) {
+      local = false;
+    }
+    if (port == owner) {
+      return local;
+    }
+  }
+  return false;
 }
 
 auto FindIndexPackage(std::span<const SL::FileContent* const> sourceFiles,
@@ -1197,13 +1252,32 @@ class Declarations {
         file = alias->getFileContent();
         declaration = file->Parent(file->Parent(alias->getDefinitionNode()));
       }
-      if (!declaration || file->Type(declaration) != paType_declaration) {
+      if (!declaration) {
         return {};
       }
-      node = file->Child(declaration);
-      const auto name = node ? file->Sibling(node) : SL::NodeId{};
-      if (!name || file->Type(node) != paData_type ||
-          file->SymName(name) != reference.name || file->Sibling(name)) {
+      if (file->Type(declaration) == paType_declaration) {
+        node = file->Child(declaration);
+        const auto name = node ? file->Sibling(node) : SL::NodeId{};
+        if (!name || file->Type(node) != paData_type ||
+            file->SymName(name) != reference.name || file->Sibling(name)) {
+          return {};
+        }
+      } else if (IsTypeDeclaration(file, declaration) &&
+                 IsLocalParameter(file, declaration)) {
+        const auto name = file->Type(declaration) == slStringConst
+                              ? declaration
+                              : DeclarationName(file, declaration);
+        node = name ? file->Sibling(name) : SL::NodeId{};
+        if (node && file->Type(node) == paConstant_param_expression) {
+          const auto child = file->Child(node);
+          node = child && !file->Sibling(child) ? child : SL::NodeId{};
+        }
+        if (!node || (file->Type(declaration) == slStringConst &&
+                      file->Type(node) != paData_type)) {
+          return {};
+        }
+      } else {
+        // A replaceable type parameter has no single known default here.
         return {};
       }
     }
@@ -1350,14 +1424,14 @@ class Declarations {
     std::map<std::string_view, std::pair<SL::NodeId, SL::NodeId>> definitions;
     for (const auto& [name, declaration] : InScope(file, scope)) {
       values.erase(name);
-      if (!declaration || file->Type(declaration) != paParam_assignment) {
+      if (!declaration || file->Type(declaration) != paParam_assignment ||
+          IsTypeDeclaration(file, declaration)) {
         continue;
       }
       const auto list = file->Parent(declaration);
       const auto owner = list ? file->Parent(list) : SL::NodeId{};
       const auto expression = file->Sibling(file->Child(declaration));
-      if (owner && file->Type(owner) == paLocal_parameter_declaration &&
-          expression) {
+      if (owner && IsLocalParameter(file, declaration) && expression) {
         definitions.emplace(name, std::pair{expression, file->Child(owner)});
       }
     }
@@ -1489,7 +1563,8 @@ auto ArrayIndex(const SL::FileContent* file, SL::NodeId declaration,
             reference.name.empty() || !reference.package.empty()
                 ? SL::NodeId{}
                 : declarations.Find(file, index, reference.name);
-        if ((binding && file->Type(binding) == paParam_assignment) ||
+        if ((binding && file->Type(binding) == paParam_assignment &&
+             !IsTypeDeclaration(file, binding)) ||
             declarations.IsPackageConstant(file, index, reference)) {
           return FixedArrayIndex{};
         }
