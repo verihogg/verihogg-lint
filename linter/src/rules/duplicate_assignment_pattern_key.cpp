@@ -831,6 +831,42 @@ struct IntegralTypeInfo {
   size_t dimensions = 0;
 };
 
+auto PackedDimensions(const SL::FileContent* file, SL::NodeId modifier,
+                      IntegralTypeInfo result, const LocalValues& values,
+                      const PackageLookup& packages)
+    -> std::optional<IntegralTypeInfo> {
+  using enum SL::VObjectType;
+  for (; modifier; modifier = file->Sibling(modifier)) {
+    if (file->Type(modifier) != paPacked_dimension) {
+      return {};
+    }
+    const auto range = file->Child(modifier);
+    if (!range || file->Type(range) != paConstant_range) {
+      return {};
+    }
+    const auto left = file->Child(range);
+    const auto right = left ? file->Sibling(left) : SL::NodeId{};
+    const auto leftValue = EvaluateIntegral(file, left, values, 0, packages);
+    const auto rightValue = EvaluateIntegral(file, right, values, 0, packages);
+    const auto first = leftValue ? SmallInteger(*leftValue) : std::nullopt;
+    const auto last = rightValue ? SmallInteger(*rightValue) : std::nullopt;
+    if (!first || !last) {
+      return {};
+    }
+    const auto dimensionWidth =
+        static_cast<size_t>(std::max(*first, *last) - std::min(*first, *last)) +
+        1;
+    if (dimensionWidth > kMaximumWidth / result.width) {
+      return {};
+    }
+    result.width *= dimensionWidth;
+    result.rightBound = *last;
+    result.ascending = *first < *last;
+    ++result.dimensions;
+  }
+  return result;
+}
+
 auto IntegralType(const SL::FileContent* file, SL::NodeId type,
                   const LocalValues& values, const PackageLookup& packages)
     -> std::optional<IntegralTypeInfo> {
@@ -839,7 +875,25 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
     return {};
   }
   if (file->Type(type) == paData_type_or_implicit) {
-    type = file->Child(type);
+    auto child = file->Child(type);
+    if (!child) {
+      return {};
+    }
+    if (file->Type(child) == paData_type) {
+      type = child;
+    } else {
+      bool isSigned = false;
+      if (file->Type(child) == paSigning_Signed ||
+          file->Type(child) == paSigning_Unsigned) {
+        isSigned = file->Type(child) == paSigning_Signed;
+        child = file->Sibling(child);
+      }
+      if (!child) {
+        // A sign-only declaration derives its width from the initializer.
+        return IntegralTypeInfo{0, isSigned, 0, false, 1};
+      }
+      return PackedDimensions(file, child, {1, isSigned, 0}, values, packages);
+    }
   }
   if (!type) {
     return {};
@@ -890,35 +944,7 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
     modifier = file->Sibling(modifier);
   }
   IntegralTypeInfo result{width, isSigned, 0, false, atom ? size_t{1} : 0};
-  for (; modifier; modifier = file->Sibling(modifier)) {
-    if (file->Type(modifier) != paPacked_dimension) {
-      return {};
-    }
-    const auto range = file->Child(modifier);
-    if (!range || file->Type(range) != paConstant_range) {
-      return {};
-    }
-    const auto left = file->Child(range);
-    const auto right = left ? file->Sibling(left) : SL::NodeId{};
-    const auto leftValue = EvaluateIntegral(file, left, values, 0, packages);
-    const auto rightValue = EvaluateIntegral(file, right, values, 0, packages);
-    const auto first = leftValue ? SmallInteger(*leftValue) : std::nullopt;
-    const auto last = rightValue ? SmallInteger(*rightValue) : std::nullopt;
-    if (!first || !last) {
-      return {};
-    }
-    const auto dimensionWidth =
-        static_cast<size_t>(std::max(*first, *last) - std::min(*first, *last)) +
-        1;
-    if (dimensionWidth > kMaximumWidth / result.width) {
-      return {};
-    }
-    result.width *= dimensionWidth;
-    result.rightBound = *last;
-    result.ascending = *first < *last;
-    ++result.dimensions;
-  }
-  return result;
+  return PackedDimensions(file, modifier, result, values, packages);
 }
 
 struct TypeDimension {
@@ -1288,7 +1314,10 @@ class Declarations {
     using enum SL::VObjectType;
     ResolvedArrayType result;
     if (node && file->Type(node) == paData_type_or_implicit) {
-      node = file->Child(node);
+      const auto child = file->Child(node);
+      if (child && file->Type(child) == paData_type) {
+        node = child;
+      }
     }
     std::set<Site> visited;
     while (node && visited.emplace(file, node).second) {
@@ -1530,8 +1559,10 @@ class Declarations {
           continue;
         }
         if (type) {
-          value->bits.resize(type->width,
-                             value->isSigned ? value->bits.back() : '0');
+          if (type->width != 0) {
+            value->bits.resize(type->width,
+                               value->isSigned ? value->bits.back() : '0');
+          }
           value->isSigned = type->isSigned;
           value->rightBound = type->rightBound;
           value->ascending = type->ascending;
