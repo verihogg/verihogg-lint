@@ -1284,6 +1284,21 @@ class Declarations {
       if (!file || !file->getRootNode()) {
         continue;
       }
+      // Source coordinates repeat across includes and macro expansions.
+      // Preorder follows the expanded AST, so each occurrence has its own
+      // logical declaration point even when its physical position is shared.
+      std::vector<SL::NodeId> pending{file->getRootNode()};
+      while (!pending.empty()) {
+        const auto node = pending.back();
+        pending.pop_back();
+        order_.emplace(Site{file, node}, order_.size());
+        if (const auto sibling = file->Sibling(node)) {
+          pending.push_back(sibling);
+        }
+        if (const auto child = file->Child(node)) {
+          pending.push_back(child);
+        }
+      }
       const auto atCompilationUnit = [file](SL::NodeId node) {
         // Only declaration wrappers may separate a unit item from Source_text.
         // An unsupported lexical scope is not the compilation-unit scope.
@@ -1316,7 +1331,7 @@ class Declarations {
           if (atCompilationUnit(declaration) &&
               IsTypeDeclaration(file, declaration)) {
             if (const auto name = DeclarationName(file, declaration)) {
-              unitNames_.insert(file->SymName(name));
+              unitDeclarations_.emplace_back(file, name);
             }
           }
         }
@@ -1327,7 +1342,8 @@ class Declarations {
           continue;
         }
         if (const auto name = ImportedName(file, import)) {
-          unitNames_.insert(*name);
+          unitDeclarations_.emplace_back(file,
+                                         file->Sibling(file->Child(import)));
         } else {
           unitWildcardImports_.emplace_back(file, import);
         }
@@ -1353,12 +1369,13 @@ class Declarations {
     using enum SL::VObjectType;
     for (auto scope = LexicalScope(file, use); scope;
          scope = LexicalScope(file, scope)) {
-      const auto& declarations = InScope(file, scope);
+      const auto& declarations = BindingsAt(file, scope, use);
       if (const auto entry = declarations.find(name);
           entry != declarations.end()) {
         return entry->second;
       }
-      if (HasImport(file, scope, name) || EnumMayHide(file, scope, name)) {
+      if (HasImport(file, scope, use, name) ||
+          EnumMayHide(file, scope, name, use)) {
         return {};
       }
     }
@@ -1482,7 +1499,7 @@ class Declarations {
   auto ConstantsAt(const SL::FileContent* file, SL::NodeId use)
       -> const LocalValues& {
     const auto scope = LexicalScope(file, use);
-    return scope ? Values(file, scope) : empty_;
+    return scope ? Values(file, scope, use) : empty_;
   }
 
   auto Evaluate(const SL::FileContent* file, SL::NodeId node, size_t width)
@@ -1494,15 +1511,55 @@ class Declarations {
  private:
   using Site = std::pair<const SL::FileContent*, SL::NodeId>;
   using Bindings = std::map<std::string_view, SL::NodeId>;
+  // File, lexical scope and reference point identify a visible environment.
+  using LookupPoint =
+      std::tuple<const SL::FileContent*, SL::NodeId, SL::NodeId>;
+
+  // This ordered relation compares two AST nodes in the same file.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  auto Precedes(const SL::FileContent* file, SL::NodeId declaration,
+                SL::NodeId use) const -> bool {
+    if (!use) {
+      return true;  // A completed package exposes all of its own members.
+    }
+    const auto declared = order_.find({file, declaration});
+    const auto used = order_.find({file, use});
+    return declared != order_.end() && used != order_.end() &&
+           declared->second < used->second;
+  }
+
+  auto BindingsAt(const SL::FileContent* file, SL::NodeId scope, SL::NodeId use)
+      -> const Bindings& {
+    const auto& all = InScope(file, scope);
+    if (!use) {
+      return all;
+    }
+    auto [entry, inserted] =
+        visibleBindings_.try_emplace(LookupPoint{file, scope, use});
+    if (inserted) {
+      for (const auto& [name, declaration] : all) {
+        const auto identifier =
+            declaration &&
+                    file->Type(declaration) != SL::VObjectType::slStringConst
+                ? DeclarationName(file, declaration)
+                : declaration;
+        if (!declaration || Precedes(file, identifier, use)) {
+          entry->second.emplace(name, declaration);
+        }
+      }
+    }
+    return entry->second;
+  }
 
   // Surelog drops generated enum ranges from both AST and UHDM. A base
   // identifier may also introduce numbered names, so do not inherit them.
   auto EnumMayHide(const SL::FileContent* file, SL::NodeId scope,
-                   std::string_view name) -> bool {
+                   std::string_view name, SL::NodeId use = {}) -> bool {
     return std::ranges::any_of(
         file->sl_collect_all(scope, SL::VObjectType::paEnum_name_declaration),
         [&](auto node) {
-          if (LexicalScope(file, node) != scope) {
+          if (LexicalScope(file, node) != scope ||
+              !Precedes(file, file->Child(node), use)) {
             return false;
           }
           const auto prefix = file->SymName(file->Child(node));
@@ -1539,18 +1596,18 @@ class Declarations {
   }
 
   auto ImportedScope(const SL::FileContent* file, SL::NodeId scope,
-                     std::string_view name) -> Site {
+                     SL::NodeId use, std::string_view name) -> Site {
     const auto imports =
         file->sl_collect_all(scope, SL::VObjectType::paPackage_import_item);
     const bool hasExplicitImport =
         std::ranges::any_of(imports, [&](const auto import) {
           const auto imported = ImportedName(file, import);
-          return LexicalScope(file, import) == scope && imported &&
-                 *imported == name;
+          return LexicalScope(file, import) == scope &&
+                 Precedes(file, import, use) && imported && *imported == name;
         });
     Site found{};
     for (const auto import : imports) {
-      if (LexicalScope(file, import) != scope) {
+      if (LexicalScope(file, import) != scope || !Precedes(file, import, use)) {
         continue;
       }
       const auto imported = ImportedName(file, import);
@@ -1576,12 +1633,13 @@ class Declarations {
   }
 
   auto ImportedValue(const SL::FileContent* file, SL::NodeId scope,
-                     std::string_view name) -> const IntegralValue* {
-    const auto site = ImportedScope(file, scope, name);
+                     SL::NodeId use, std::string_view name)
+      -> const IntegralValue* {
+    const auto site = ImportedScope(file, scope, use, name);
     if (!site.first) {
       return nullptr;
     }
-    const auto& values = Values(site.first, site.second);
+    const auto& values = Values(site.first, site.second, {});
     const auto value = values.find(name);
     return value == values.end() ? nullptr : &value->second;
   }
@@ -1590,12 +1648,12 @@ class Declarations {
                     std::string_view name) -> Site {
     for (auto scope = LexicalScope(file, use); scope;
          scope = LexicalScope(file, scope)) {
-      if (InScope(file, scope).contains(name) ||
-          EnumMayHide(file, scope, name)) {
+      if (BindingsAt(file, scope, use).contains(name) ||
+          EnumMayHide(file, scope, name, use)) {
         return {};
       }
-      if (HasImport(file, scope, name)) {
-        const auto imported = ImportedScope(file, scope, name);
+      if (HasImport(file, scope, use, name)) {
+        const auto imported = ImportedScope(file, scope, use, name);
         if (!imported.first) {
           return {};
         }
@@ -1610,12 +1668,13 @@ class Declarations {
     return {};
   }
 
-  auto HasImport(const SL::FileContent* file, SL::NodeId scope,
+  auto HasImport(const SL::FileContent* file, SL::NodeId scope, SL::NodeId use,
                  std::string_view name) -> bool {
     return std::ranges::any_of(
         file->sl_collect_all(scope, SL::VObjectType::paPackage_import_item),
         [&](auto import) {
           return LexicalScope(file, import) == scope &&
+                 Precedes(file, import, use) &&
                  ImportMayBind(file, import, name);
         });
   }
@@ -1627,7 +1686,7 @@ class Declarations {
          scope = LexicalScope(file, scope)) {
       // The grammar can use class qualification for a package reference.
       // A visible declaration or import can change what the prefix denotes.
-      const auto& declarations = InScope(file, scope);
+      const auto& declarations = BindingsAt(file, scope, use);
       if (const auto entry = declarations.find(name);
           entry != declarations.end() &&
           (!entry->second || IsTypeDeclaration(file, entry->second))) {
@@ -1635,7 +1694,8 @@ class Declarations {
       }
       for (const auto import :
            file->sl_collect_all(scope, paPackage_import_item)) {
-        if (LexicalScope(file, import) == scope) {
+        if (LexicalScope(file, import) == scope &&
+            Precedes(file, import, use)) {
           if (ImportMayBind(file, import, name)) {
             return false;
           }
@@ -1646,10 +1706,18 @@ class Declarations {
       }
       if (file->Type(scope) == paModule_declaration ||
           file->Type(scope) == paSource_text) {
-        return !unitNames_.contains(name) &&
+        return std::ranges::none_of(unitDeclarations_,
+                                    [&](const Site& site) {
+                                      return site.first->SymName(site.second) ==
+                                                 name &&
+                                             (site.first != file ||
+                                              Precedes(file, site.second, use));
+                                    }) &&
                std::ranges::none_of(
                    unitWildcardImports_, [&](const Site& site) {
-                     return ImportMayBind(site.first, site.second, name);
+                     return (site.first != file ||
+                             Precedes(file, site.second, use)) &&
+                            ImportMayBind(site.first, site.second, name);
                    });
       }
     }
@@ -1664,7 +1732,7 @@ class Declarations {
           !PackageIsVisible(file, use, name)) {
         return nullptr;
       }
-      return &Values(entry->second.first, entry->second.second);
+      return &Values(entry->second.first, entry->second.second, {});
     };
   }
 
@@ -1737,20 +1805,64 @@ class Declarations {
     return entry->second;
   }
 
-  auto Values(const SL::FileContent* file, SL::NodeId scope)
+  auto ConstantValue(const SL::FileContent* file, SL::NodeId declaration)
+      -> const IntegralValue* {
+    using enum SL::VObjectType;
+    if (!declaration || file->Type(declaration) != paParam_assignment ||
+        IsTypeDeclaration(file, declaration) ||
+        !IsLocalParameter(file, declaration)) {
+      return nullptr;
+    }
+    const Site site{file, declaration};
+    if (const auto found = constants_.find(site); found != constants_.end()) {
+      return &found->second;
+    }
+    if (!resolvingConstants_.insert(site).second) {
+      return nullptr;
+    }
+    const auto owner = ParameterOwner(file, declaration);
+    const auto typeNode = owner ? file->Child(owner) : SL::NodeId{};
+    const auto expression = file->Sibling(file->Child(declaration));
+    const auto type = ResolveType(file, typeNode);
+    std::optional<IntegralValue> value;
+    if (expression && (type || !typeNode || !file->Child(typeNode))) {
+      // Dependencies are resolved at this declaration's initializer, never
+      // against the environment of a later reference to the constant.
+      value = Evaluate(file, expression, type ? type->width : 0);
+    }
+    resolvingConstants_.erase(site);
+    if (!value) {
+      return nullptr;
+    }
+    if (type) {
+      if (type->width != 0) {
+        value->bits.resize(type->width,
+                           value->isSigned ? value->bits.back() : '0');
+      }
+      value->isSigned = type->isSigned;
+      value->rightBound = type->rightBound;
+      value->ascending = type->ascending;
+      value->multidimensional = type->dimensions > 1;
+    }
+    return &constants_.emplace(site, std::move(*value)).first->second;
+  }
+
+  auto Values(const SL::FileContent* file, SL::NodeId scope, SL::NodeId use)
       -> const LocalValues& {
     using enum SL::VObjectType;
-    auto& values = values_[{file, scope}];
-    const Site site{file, scope};
+    // Each expression has its own visible environment. Only proven constant
+    // values are shared, keyed by declaration identity rather than spelling.
+    const LookupPoint site{file, scope, use};
+    auto& values = values_[site];
     if (!resolving_.insert(site).second) {
-      return values;  // A dependency cycle exposes only proven values.
+      return values;
     }
-    const auto& bindings = InScope(file, scope);
+    const auto& bindings = BindingsAt(file, scope, use);
     const auto parent = LexicalScope(file, scope);
     if (parent) {
-      for (const auto& [name, value] : Values(file, parent)) {
-        if (!bindings.contains(name) && !HasImport(file, scope, name) &&
-            !EnumMayHide(file, scope, name)) {
+      for (const auto& [name, value] : Values(file, parent, use)) {
+        if (!bindings.contains(name) && !HasImport(file, scope, use, name) &&
+            !EnumMayHide(file, scope, name, use)) {
           values.try_emplace(name, value);
         }
       }
@@ -1758,76 +1870,32 @@ class Declarations {
     std::set<std::string_view> importedNames;
     for (const auto import :
          file->sl_collect_all(scope, paPackage_import_item)) {
-      if (LexicalScope(file, import) != scope) {
+      if (LexicalScope(file, import) != scope || !Precedes(file, import, use)) {
         continue;
       }
       if (const auto name = ImportedName(file, import)) {
         importedNames.insert(*name);
       } else {
         const auto package = file->Child(import);
-        const auto site = packageSites_.find(file->SymName(package));
-        if (site != packageSites_.end() && site->second.first) {
+        const auto entry = packageSites_.find(file->SymName(package));
+        if (entry != packageSites_.end() && entry->second.first) {
           for (const auto& [name, declaration] :
-               InScope(site->second.first, site->second.second)) {
+               InScope(entry->second.first, entry->second.second)) {
             importedNames.insert(name);
           }
         }
       }
     }
-    // Retry unresolved dependencies on later visits. Proven map entries never
-    // change or move, so recursive package lookups cannot invalidate
-    // references.
-    std::map<std::string_view, std::pair<SL::NodeId, SL::NodeId>> definitions;
-    for (const auto& [name, declaration] : bindings) {
-      if (!declaration || file->Type(declaration) != paParam_assignment ||
-          IsTypeDeclaration(file, declaration)) {
-        continue;
-      }
-      const auto list = file->Parent(declaration);
-      const auto owner = list ? file->Parent(list) : SL::NodeId{};
-      const auto expression = file->Sibling(file->Child(declaration));
-      if (owner && IsLocalParameter(file, declaration) && expression) {
-        definitions.emplace(name, std::pair{expression, file->Child(owner)});
+    for (const auto name : importedNames) {
+      if (!bindings.contains(name)) {
+        if (const auto* value = ImportedValue(file, scope, use, name)) {
+          values.try_emplace(name, *value);
+        }
       }
     }
-    bool progress = true;
-    while (progress) {
-      progress = false;
-      for (const auto name : importedNames) {
-        if (!bindings.contains(name) && !values.contains(name)) {
-          if (const auto* value = ImportedValue(file, scope, name)) {
-            values.emplace(name, *value);
-            progress = true;
-          }
-        }
-      }
-      for (const auto& [name, definition] : definitions) {
-        if (values.contains(name)) {
-          continue;
-        }
-        const auto [expression, typeNode] = definition;
-        const auto type = ResolveType(file, typeNode);
-        if (!type && typeNode && file->Child(typeNode)) {
-          continue;
-        }
-        auto value =
-            EvaluateIntegral(file, expression, values, type ? type->width : 0,
-                             PackageLookupAt(file, expression));
-        if (!value) {
-          continue;
-        }
-        if (type) {
-          if (type->width != 0) {
-            value->bits.resize(type->width,
-                               value->isSigned ? value->bits.back() : '0');
-          }
-          value->isSigned = type->isSigned;
-          value->rightBound = type->rightBound;
-          value->ascending = type->ascending;
-          value->multidimensional = type->dimensions > 1;
-        }
-        values.emplace(name, std::move(*value));
-        progress = true;
+    for (const auto& [name, declaration] : bindings) {
+      if (const auto* value = ConstantValue(file, declaration)) {
+        values.try_emplace(name, *value);
       }
     }
     resolving_.erase(site);
@@ -1835,12 +1903,16 @@ class Declarations {
   }
 
   std::span<const SL::FileContent* const> files_;
+  std::map<Site, size_t> order_;
   std::map<Site, Bindings> bindings_;
-  std::map<Site, LocalValues> values_;
+  std::map<LookupPoint, Bindings> visibleBindings_;
+  std::map<Site, IntegralValue> constants_;
+  std::set<Site> resolvingConstants_;
+  std::map<LookupPoint, LocalValues> values_;
   LocalValues empty_;
   std::map<std::string_view, Site> packageSites_;
-  std::set<Site> resolving_;
-  std::set<std::string_view> unitNames_;
+  std::set<LookupPoint> resolving_;
+  std::vector<Site> unitDeclarations_;
   std::vector<Site> unitWildcardImports_;
 };
 
