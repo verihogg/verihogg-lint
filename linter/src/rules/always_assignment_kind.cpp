@@ -11,9 +11,17 @@ namespace SL = SURELOG;
 namespace {
 auto FindOwningAlways(const SL::FileContent* fileContent, SL::NodeId node)
     -> SL::NodeId {
-  for (auto parent = fileContent->Parent(node); parent;
-       parent = fileContent->Parent(parent)) {
+  for (auto child = node, parent = fileContent->Parent(node); parent;
+       child = parent, parent = fileContent->Parent(parent)) {
     const auto kType = fileContent->Type(parent);
+    // A for loop's initialization, condition and step are immediate updates;
+    // only its body is subject to the surrounding always block's policy.
+    if (kType == SL::VObjectType::paLoop_statement &&
+        fileContent->Type(fileContent->Child(parent)) ==
+            SL::VObjectType::paFOR &&
+        fileContent->Type(child) != SL::VObjectType::paStatement_or_null) {
+      return SL::InvalidNodeId;
+    }
     if (kType == SL::VObjectType::paAlways_construct) {
       return parent;
     }
@@ -37,7 +45,8 @@ void CheckAlwaysAssignmentKind(const SL::FileContent* fileContent,
   }
   const SL::VObjectTypeUnorderedSet assignmentTypes = {
       SL::VObjectType::paBlocking_assignment,
-      SL::VObjectType::paNonblocking_assignment};
+      SL::VObjectType::paNonblocking_assignment,
+      SL::VObjectType::paInc_or_dec_expression};
   for (const auto kAssignmentNode : fileContent->sl_collect_all(
            fileContent->getRootNode(), assignmentTypes)) {
     const auto kAlwaysNode = FindOwningAlways(fileContent, kAssignmentNode);
@@ -46,8 +55,8 @@ void CheckAlwaysAssignmentKind(const SL::FileContent* fileContent,
     }
     const auto kKeyword = fileContent->Child(kAlwaysNode);
     const auto kKeywordType = fileContent->Type(kKeyword);
-    const bool kIsBlocking = fileContent->Type(kAssignmentNode) ==
-                             SL::VObjectType::paBlocking_assignment;
+    const bool kIsBlocking = fileContent->Type(kAssignmentNode) !=
+                             SL::VObjectType::paNonblocking_assignment;
     if (kIsBlocking && kKeywordType == SL::VObjectType::paALWAYS_FF) {
       ReportError(fileContent, kAssignmentNode,
                   "always_ff requires non-blocking assignments",
