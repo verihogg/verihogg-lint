@@ -15,12 +15,16 @@ auto UpdateLocation(const SL::FileContent* fileContent, SL::NodeId node)
   if (fileContent->Type(node) != paExpression) {
     return node;
   }
-  // Surelog uses Expression for updates used as values, rather than the
-  // Inc_or_dec_expression node used for standalone statements.
+  // Surelog uses Expression for updates used as values. Parenthesized
+  // assignments retain the lvalue and RHS but omit the assignment operator.
   const auto first = fileContent->Child(node);
   const auto second = first ? fileContent->Sibling(first) : SL::NodeId{};
   if (!second || fileContent->Sibling(second)) {
     return SL::InvalidNodeId;
+  }
+  if (fileContent->Type(first) == paVariable_lvalue &&
+      fileContent->Type(second) == paExpression) {
+    return first;
   }
   const auto isIncrementOrDecrement = [](SL::VObjectType type) {
     return type == paIncDec_PlusPlus || type == paIncDec_MinusMinus;
