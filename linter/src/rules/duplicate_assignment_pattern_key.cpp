@@ -1470,8 +1470,11 @@ class Declarations {
     return result;
   }
 
-  auto IsPackageConstant(const SL::FileContent* file, SL::NodeId use,
-                         const IndexTypeReference& reference) -> bool {
+  auto IsConstantReference(const SL::FileContent* file, SL::NodeId use,
+                           const IndexTypeReference& reference) -> bool {
+    if (reference.package.empty()) {
+      return ConstantsAt(file, use).contains(reference.name);
+    }
     const auto* values = PackageLookupAt(file, use)(reference.package);
     return values && values->contains(reference.name);
   }
@@ -1537,11 +1540,25 @@ class Declarations {
 
   auto ImportedScope(const SL::FileContent* file, SL::NodeId scope,
                      std::string_view name) -> Site {
+    const auto imports =
+        file->sl_collect_all(scope, SL::VObjectType::paPackage_import_item);
+    const bool hasExplicitImport =
+        std::ranges::any_of(imports, [&](const auto import) {
+          const auto imported = ImportedName(file, import);
+          return LexicalScope(file, import) == scope && imported &&
+                 *imported == name;
+        });
     Site found{};
-    for (const auto import :
-         file->sl_collect_all(scope, SL::VObjectType::paPackage_import_item)) {
-      if (LexicalScope(file, import) != scope ||
-          !ImportMayBind(file, import, name)) {
+    for (const auto import : imports) {
+      if (LexicalScope(file, import) != scope) {
+        continue;
+      }
+      const auto imported = ImportedName(file, import);
+      // Explicit imports are declarations. Wildcard candidates participate
+      // only when there is no explicit import of this name, in either order.
+      if (hasExplicitImport
+              ? (!imported || *imported != name)
+              : (imported || !ImportMayBind(file, import, name))) {
         continue;
       }
       const auto package = file->Child(import);
@@ -1953,7 +1970,7 @@ auto DimensionIndex(const SL::FileContent* file, SL::NodeId dimension,
          (file->Type(binding) == paParam_assignment ||
           file->Type(binding) == paEnum_name_declaration) &&
          !IsTypeDeclaration(file, binding)) ||
-        declarations.IsPackageConstant(file, index, reference)) {
+        declarations.IsConstantReference(file, index, reference)) {
       return FixedArrayIndex{};
     }
   }

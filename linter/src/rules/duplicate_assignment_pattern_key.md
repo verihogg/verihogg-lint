@@ -2,7 +2,11 @@
 
 LN0813 obtains key locations from the Surelog AST and uses UHDM links to find
 assignment targets. It compares immediate keys independently in each pattern.
-Ordinary and explicitly typed patterns share the same checking path.
+Ordinary and explicitly typed patterns share the same checking path. Procedural
+and continuous assignments resolve plain target identifiers and supported array
+element selections. ANSI and non-ANSI module ports use the same type/index
+analysis as ordinary declarations, including inherited ANSI port types and
+non-ANSI ports completed by a separate variable/net declaration.
 
 Numeric comparison requires a proven index context. Integral literals and
 supported constant expressions retain their width and signedness. Array typedef
@@ -10,9 +14,13 @@ dimensions are consumed before the packed dimensions of the element type.
 
 Non-overridable value and type parameters can be resolved in modules, packages
 and supported procedural blocks, including declarations in the same source
-compilation unit (which remain invisible to packages). Package constants are resolved on demand,
-including qualified dependencies and unambiguous direct imports. Declaration
-cycles do not justify substituting a value: only proven values are retained.
+compilation unit (which remain invisible to packages). Package constants are
+resolved on demand, including qualified dependencies and unambiguous direct
+imports. Explicit imports take precedence over wildcard candidates in their lexical scope,
+regardless of declaration order or comma-separated import syntax. Imported value
+constants can specify fixed array dimensions without being mistaken for index
+types. Declaration cycles do not justify substituting a value: only proven
+values are retained.
 
 Remaining limitations:
 
@@ -21,7 +29,9 @@ Remaining limitations:
   duplicate checks remain available.
 - Class members, function/task scopes, generate scopes, complex user-defined
   types and transitive import/export namespaces do not have complete semantic
-  resolution. Ambiguous or unsupported bindings remain unknown.
+  resolution. Additional packed dimensions on an aliased type are not fully
+  resolved. Hierarchical/member/concatenated assignment targets are not
+  semantically matched. Ambiguous or unsupported bindings remain unknown.
 - The evaluator supports its existing arithmetic, shifts, binary bitwise
   operations and integral power. Unary bitwise negation, conditional expressions,
   general slices and other unsupported expressions use structural comparison.
@@ -36,7 +46,8 @@ Remaining limitations:
   offset is not corrected by a local whitespace heuristic.
 - Some otherwise valid forms are rejected by Surelog before this rule, including
   the tested procedural-block imports, explicit package lifetimes, typed
-  replication example and forward package-import cycle.
+  replication example, implicit range-only var port types and forward
+  package-import cycle.
 
 These limits are separate from the corrected classification of type parameters,
 ordinary array typedef/initializer/typed-pattern contexts, implicit localparam
