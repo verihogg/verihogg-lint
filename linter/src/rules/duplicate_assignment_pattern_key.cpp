@@ -857,6 +857,8 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
         return {};
       case paOperator_assignment:
       case paNonblocking_assignment:
+      case paNet_assignment:
+      case paVariable_assignment:
         return FindLvalueDeclaration(file, node, previous, nested,
                                      declarations);
       case paAssignment_pattern_expression:
@@ -1830,9 +1832,13 @@ auto FindLvalueDeclaration(const SL::FileContent* file, SL::NodeId assignment,
                            Declarations& declarations) -> PatternTarget {
   using enum SL::VObjectType;
   const auto lhs = file->Child(assignment);
-  if (!lhs || file->Type(lhs) != paVariable_lvalue || file->Sibling(rhs)) {
+  if (!lhs ||
+      (file->Type(lhs) != paVariable_lvalue &&
+       file->Type(lhs) != paNet_lvalue) ||
+      file->Sibling(rhs)) {
     return {};
   }
+  const bool netLvalue = file->Type(lhs) == paNet_lvalue;
   auto expression = file->Sibling(lhs);
   if (file->Type(assignment) == paOperator_assignment) {
     if (!expression || file->Type(expression) != paAssignOp_Assign) {
@@ -1847,17 +1853,21 @@ auto FindLvalueDeclaration(const SL::FileContent* file, SL::NodeId assignment,
   const auto select = identifier ? file->Sibling(identifier) : SL::NodeId{};
   if (!identifier ||
       file->Type(identifier) != paPs_or_hierarchical_identifier || !select ||
-      file->Type(select) != paSelect || file->Sibling(select)) {
+      file->Type(select) != (netLvalue ? paConstant_select : paSelect) ||
+      file->Sibling(select)) {
     return {};
   }
   const auto name = file->Child(identifier);
   const auto bits = file->Child(select);
   if (!name || file->Type(name) != slStringConst || file->Sibling(name) ||
-      !bits || file->Type(bits) != paBit_select || file->Sibling(bits)) {
+      !bits ||
+      file->Type(bits) != (netLvalue ? paConstant_bit_select : paBit_select) ||
+      file->Sibling(bits)) {
     return {};
   }
   for (auto index = file->Child(bits); index; index = file->Sibling(index)) {
-    if (file->Type(index) != paExpression) {
+    if (file->Type(index) !=
+        (netLvalue ? paConstant_expression : paExpression)) {
       return {};
     }
     ++nested;
@@ -1976,6 +1986,15 @@ auto ArrayIndex(const SL::FileContent* file, const PatternTarget& target,
       const auto list = file->Parent(declaration);
       const auto owner = list ? file->Parent(list) : SL::NodeId{};
       typeNode = owner ? file->Child(owner) : SL::NodeId{};
+      if (owner && file->Type(owner) == paNet_declaration) {
+        // Net kind, strength and delay precede the actual element type.
+        for (auto part = file->Child(owner); part; part = file->Sibling(part)) {
+          if (file->Type(part) == paData_type_or_implicit) {
+            typeNode = part;
+            break;
+          }
+        }
+      }
     }
   }
   const auto type = declarations.ResolveArrayType(file, typeNode);
