@@ -539,21 +539,24 @@ auto EvaluateBits(const IntegralExpression& expression, size_t width,
   return bits;
 }
 
+auto EvaluateIntegral(const IntegralExpression& expression, size_t contextWidth)
+    -> std::optional<IntegralValue> {
+  const auto width = std::max(contextWidth, expression.width);
+  const bool isSigned = expression.value.isSigned;
+  auto bits = EvaluateBits(expression, width, isSigned);
+  if (bits.empty()) {
+    return {};
+  }
+  return IntegralValue{std::move(bits), isSigned};
+}
+
 auto EvaluateIntegral(const SL::FileContent* file, SL::NodeId node,
                       const LocalValues& values, size_t contextWidth,
                       const PackageLookup& packages)
     -> std::optional<IntegralValue> {
   const auto expression = ParseIntegral(file, node, values, packages);
-  if (!expression) {
-    return {};
-  }
-  const auto width = std::max(contextWidth, expression->width);
-  const bool isSigned = expression->value.isSigned;
-  auto bits = EvaluateBits(*expression, width, isSigned);
-  if (bits.empty()) {
-    return {};
-  }
-  return IntegralValue{std::move(bits), isSigned};
+  return expression ? EvaluateIntegral(*expression, contextWidth)
+                    : std::nullopt;
 }
 
 auto NumericSignature(IntegralValue value, std::optional<size_t> indexWidth)
@@ -1736,7 +1739,19 @@ class Declarations {
     if (expression && (type || !typeNode || !file->Child(typeNode))) {
       // Dependencies are resolved at this declaration's initializer, never
       // against the environment of a later reference to the constant.
-      value = Evaluate(file, expression, type ? type->width : 0);
+      const auto initializer =
+          ParseIntegral(file, expression, ConstantsAt(file, expression),
+                        PackageLookupAt(file, expression));
+      if (initializer) {
+        auto width = type ? type->width : 0;
+        // An unsized initializer gives an implicit parameter at least 32 bits
+        // (6.20.2). Keep its fill semantics until that width is established.
+        // Unary/binary results have their own size, unlike a bare fill literal.
+        if (width == 0 && initializer->fillsContext) {
+          width = kMinimumUnsizedWidth;
+        }
+        value = EvaluateIntegral(*initializer, width);
+      }
     }
     resolvingConstants_.erase(site);
     if (!value) {
