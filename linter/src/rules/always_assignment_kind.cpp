@@ -9,6 +9,30 @@
 namespace SL = SURELOG;
 
 namespace {
+auto UpdateLocation(const SL::FileContent* fileContent, SL::NodeId node)
+    -> SL::NodeId {
+  using enum SL::VObjectType;
+  if (fileContent->Type(node) != paExpression) {
+    return node;
+  }
+  // Surelog uses Expression for updates used as values, rather than the
+  // Inc_or_dec_expression node used for standalone statements.
+  const auto first = fileContent->Child(node);
+  const auto second = first ? fileContent->Sibling(first) : SL::NodeId{};
+  if (!second || fileContent->Sibling(second)) {
+    return SL::InvalidNodeId;
+  }
+  const auto isIncrementOrDecrement = [](SL::VObjectType type) {
+    return type == paIncDec_PlusPlus || type == paIncDec_MinusMinus;
+  };
+  return (fileContent->Type(first) == paVariable_lvalue &&
+          isIncrementOrDecrement(fileContent->Type(second))) ||
+                 (isIncrementOrDecrement(fileContent->Type(first)) &&
+                  fileContent->Type(second) == paVariable_lvalue)
+             ? node
+             : SL::InvalidNodeId;
+}
+
 auto FindOwningAlways(const SL::FileContent* fileContent, SL::NodeId node)
     -> SL::NodeId {
   for (auto child = node, parent = fileContent->Parent(node); parent;
@@ -46,9 +70,13 @@ void CheckAlwaysAssignmentKind(const SL::FileContent* fileContent,
   const SL::VObjectTypeUnorderedSet assignmentTypes = {
       SL::VObjectType::paBlocking_assignment,
       SL::VObjectType::paNonblocking_assignment,
-      SL::VObjectType::paInc_or_dec_expression};
+      SL::VObjectType::paInc_or_dec_expression, SL::VObjectType::paExpression};
   for (const auto kAssignmentNode : fileContent->sl_collect_all(
            fileContent->getRootNode(), assignmentTypes)) {
+    const auto kLocation = UpdateLocation(fileContent, kAssignmentNode);
+    if (!kLocation) {
+      continue;
+    }
     const auto kAlwaysNode = FindOwningAlways(fileContent, kAssignmentNode);
     if (!kAlwaysNode) {
       continue;
@@ -58,11 +86,11 @@ void CheckAlwaysAssignmentKind(const SL::FileContent* fileContent,
     const bool kIsBlocking = fileContent->Type(kAssignmentNode) !=
                              SL::VObjectType::paNonblocking_assignment;
     if (kIsBlocking && kKeywordType == SL::VObjectType::paALWAYS_FF) {
-      ReportError(fileContent, kAssignmentNode,
+      ReportError(fileContent, kLocation,
                   "always_ff requires non-blocking assignments",
                   verihogg_lint::LINT_ALWAYS_ASSIGNMENT_KIND, errors, symbols);
     } else if (!kIsBlocking && kKeywordType == SL::VObjectType::paALWAYS_COMB) {
-      ReportError(fileContent, kAssignmentNode,
+      ReportError(fileContent, kLocation,
                   "always_comb requires blocking assignments",
                   verihogg_lint::LINT_ALWAYS_ASSIGNMENT_KIND, errors, symbols);
     }

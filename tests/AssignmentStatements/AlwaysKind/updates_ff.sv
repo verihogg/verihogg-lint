@@ -11,5 +11,8 @@ module updates_ff(input bit clk, input bit enabled);
       --a[1];
     end
     q <= r++;
+    q <= ++r;
+    q <= r--;
+    q <= --r;
   end
 endmodule
