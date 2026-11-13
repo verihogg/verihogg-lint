@@ -712,6 +712,68 @@ struct PatternTarget {
   SL::NodeId explicitType = {};
 };
 
+auto AnsiPortName(const SL::FileContent* file, SL::NodeId port) -> SL::NodeId {
+  using enum SL::VObjectType;
+  const auto header = file->Child(port);
+  const auto name = header ? file->Sibling(header) : SL::NodeId{};
+  return header &&
+                 (file->Type(header) == paNet_port_header ||
+                  file->Type(header) == paVariable_port_header) &&
+                 name && file->Type(name) == slStringConst
+             ? name
+             : SL::NodeId{};
+}
+
+auto IsPortName(const SL::FileContent* file, SL::NodeId name) -> bool {
+  using enum SL::VObjectType;
+  if (!name || file->Type(name) != slStringConst) {
+    return false;
+  }
+  const auto parent = file->Parent(name);
+  return parent && ((file->Type(parent) == paAnsi_port_declaration &&
+                     AnsiPortName(file, parent) == name) ||
+                    file->Type(parent) == paList_of_port_identifiers ||
+                    file->Type(parent) == paList_of_variable_port_identifiers);
+}
+
+auto PortTypeNode(const SL::FileContent* file, SL::NodeId name) -> SL::NodeId {
+  using enum SL::VObjectType;
+  const auto declaration = file->Parent(name);
+  if (file->Type(declaration) != paAnsi_port_declaration) {
+    const auto owner = file->Parent(declaration);
+    const auto types =
+        file->sl_collect_all(file->Child(owner), paData_type_or_implicit);
+    return types.size() == 1 ? types.front() : SL::NodeId{};
+  }
+  SL::NodeId inheritedType;
+  const auto ports = file->Parent(declaration);
+  for (auto port = file->Child(ports); port; port = file->Sibling(port)) {
+    const auto header = file->Child(port);
+    if (!AnsiPortName(file, port)) {
+      inheritedType = {};
+    } else {
+      const auto types = file->sl_collect_all(header, paData_type_or_implicit);
+      const auto type = types.size() == 1 ? types.front() : SL::NodeId{};
+      const auto headerChild = file->Child(header);
+      // A comma-only port has an empty net header even after a var port.
+      // Explicit direction/net/var/type syntax starts a new header instead.
+      const bool inherits =
+          type && !file->Child(type) &&
+          file->Type(header) == paNet_port_header && headerChild &&
+          file->Type(headerChild) == paNet_port_type &&
+          !file->Sibling(headerChild) && file->Child(headerChild) == type &&
+          !file->Sibling(type);
+      if (!inherits) {
+        inheritedType = type;
+      }
+    }
+    if (port == declaration) {
+      return inheritedType;
+    }
+  }
+  return {};
+}
+
 auto TypedPatternBody(const SL::FileContent* file, SL::NodeId cast)
     -> SL::NodeId {
   using enum SL::VObjectType;
@@ -770,11 +832,16 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
             }
           }
         }
-        return {found, nested};
+        if (found) {
+          return {found, nested};
+        }
+        break;  // Ports may only be identifiable by their lexical AST binding.
       }
       case paVariable_decl_assignment:
       case paNet_decl_assignment:
         return {node, nested};
+      case paAnsi_port_declaration:
+        return {AnsiPortName(file, node), nested};
       case paConcatenation:
         if (TypedPatternBody(file, file->Parent(node)) != node) {
           return {};
@@ -793,6 +860,9 @@ auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
         return FindLvalueDeclaration(file, node, previous, nested,
                                      declarations);
       case paAssignment_pattern_expression:
+      case paConstant_assignment_pattern_expression:
+      case paConstant_primary:
+      case paConstant_expression:
       case paPrimary:
       case paExpression:
         if (file->Child(node) != previous || file->Sibling(previous)) {
@@ -1598,6 +1668,40 @@ class Declarations {
           }
         }
       }
+      const auto bindPort = [&](SL::NodeId name) {
+        if (!name || LexicalScope(file, name) != scope) {
+          return;
+        }
+        const auto found = entry->second.find(file->SymName(name));
+        if (found != entry->second.end() && found->second &&
+            file->Type(file->Parent(name)) !=
+                SL::VObjectType::paAnsi_port_declaration &&
+            (file->Type(found->second) ==
+                 SL::VObjectType::paVariable_decl_assignment ||
+             file->Type(found->second) ==
+                 SL::VObjectType::paNet_decl_assignment)) {
+          // A non-ANSI port and its completing variable/net declaration
+          // describe the same object, not two ambiguous declarations.
+          return;
+        }
+        bind(name, name);
+      };
+      for (const auto port : file->sl_collect_all(
+               scope, SL::VObjectType::paAnsi_port_declaration)) {
+        bindPort(AnsiPortName(file, port));
+      }
+      for (const auto kind :
+           {SL::VObjectType::paList_of_port_identifiers,
+            SL::VObjectType::paList_of_variable_port_identifiers}) {
+        for (const auto list : file->sl_collect_all(scope, kind)) {
+          for (auto name = file->Child(list); name;
+               name = file->Sibling(name)) {
+            if (IsPortName(file, name)) {
+              bindPort(name);
+            }
+          }
+        }
+      }
       for (const auto list : file->sl_collect_all(
                scope, SL::VObjectType::paList_of_type_assignments)) {
         if (LexicalScope(file, list) != scope) {
@@ -1761,7 +1865,8 @@ auto FindLvalueDeclaration(const SL::FileContent* file, SL::NodeId assignment,
   const auto declaration = declarations.Find(file, lhs, file->SymName(name));
   return declaration &&
                  (file->Type(declaration) == paVariable_decl_assignment ||
-                  file->Type(declaration) == paNet_decl_assignment)
+                  file->Type(declaration) == paNet_decl_assignment ||
+                  IsPortName(file, declaration))
              ? PatternTarget{declaration, nested, {}}
              : PatternTarget{};
 }
@@ -1855,7 +1960,8 @@ auto ArrayIndex(const SL::FileContent* file, const PatternTarget& target,
     if (!declaration) {
       return UnknownIndex::UnboundTarget;
     }
-    const auto name = file->Child(declaration);
+    const auto name =
+        IsPortName(file, declaration) ? declaration : file->Child(declaration);
     for (auto dimension = name ? file->Sibling(name) : SL::NodeId{};
          dimension && (file->Type(dimension) == paVariable_dimension ||
                        file->Type(dimension) == paUnpacked_dimension);
@@ -1864,9 +1970,13 @@ auto ArrayIndex(const SL::FileContent* file, const PatternTarget& target,
         return *index;
       }
     }
-    const auto list = file->Parent(declaration);
-    const auto owner = list ? file->Parent(list) : SL::NodeId{};
-    typeNode = owner ? file->Child(owner) : SL::NodeId{};
+    if (IsPortName(file, declaration)) {
+      typeNode = PortTypeNode(file, declaration);
+    } else {
+      const auto list = file->Parent(declaration);
+      const auto owner = list ? file->Parent(list) : SL::NodeId{};
+      typeNode = owner ? file->Child(owner) : SL::NodeId{};
+    }
   }
   const auto type = declarations.ResolveArrayType(file, typeNode);
   for (const auto& dimension : type.dimensions) {
