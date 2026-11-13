@@ -9,8 +9,14 @@ analysis as ordinary declarations, including inherited ANSI port types and
 non-ANSI ports completed by a separate variable/net declaration.
 
 Numeric comparison requires a proven index context. Integral literals and
-supported constant expressions retain their width and signedness. Array typedef
-dimensions are consumed before the packed dimensions of the element type.
+supported constant expressions retain their width and signedness. Parameter
+type inference retains fill semantics: an implicitly typed parameter without a
+declared range uses at least 32 bits for a bare '0/'1 initializer (including
+parentheses). Operator results such as +'1 retain their self-determined size
+during inference; explicit parameter types still provide their declared width.
+References to these parameters use the resulting stored width and signedness.
+Array typedef dimensions are consumed before the packed dimensions of the
+element type.
 
 Non-overridable value and type parameters can be resolved in modules, packages
 and supported procedural blocks, including declarations in the same source
