@@ -16,8 +16,18 @@ Non-overridable value and type parameters can be resolved in modules, packages
 and supported procedural blocks, including declarations in the same source
 compilation unit (which remain invisible to packages). Package constants are
 resolved on demand, including qualified dependencies and unambiguous direct
-imports. Explicit imports take precedence over wildcard candidates in their lexical scope,
-regardless of declaration order or comma-separated import syntax. Imported value
+imports. Name lookup uses the reference point in the expanded AST, including
+references in parameter/port headers and in constant/type declarations. A later
+declaration or import cannot change an earlier dependency. Proven constant
+values are cached by declaration identity, and each initializer is evaluated
+with the names visible at that initializer. Includes and macros retain their
+logical occurrence order without comparing physical line numbers. UHDM target
+links are checked against lexical lookup at the pattern before their types are
+used; a late shadowing variable cannot replace an earlier visible target.
+
+Explicit imports take precedence over wildcard candidates already visible in
+their lexical scope, regardless of the order of those imports or comma-separated
+import syntax. Imported value
 constants can specify fixed array dimensions without being mistaken for index
 types. Declaration cycles do not justify substituting a value: only proven
 values are retained.

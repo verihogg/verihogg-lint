@@ -704,8 +704,6 @@ class PatternContexts : public UHDM::VpiListener {
   std::map<ScopedLocation, const UHDM::operation*> patterns;
   std::map<const UHDM::operation*, const UHDM::any*> targets;
 };
-class Declarations;
-
 struct PatternTarget {
   SL::NodeId declaration;
   size_t nested = 0;
@@ -786,96 +784,6 @@ auto TypedPatternBody(const SL::FileContent* file, SL::NodeId cast)
                  file->Type(body) == paConcatenation && !file->Sibling(body)
              ? body
              : SL::NodeId{};
-}
-
-auto FindLvalueDeclaration(const SL::FileContent* file, SL::NodeId assignment,
-                           SL::NodeId rhs, size_t nested,
-                           Declarations& declarations) -> PatternTarget;
-
-auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
-                          const PatternContexts& contexts,
-                          Declarations& declarations) -> PatternTarget {
-  using enum SL::VObjectType;
-  size_t nested = 0;
-  SL::NodeId previous;
-  for (auto node = pattern; node; previous = node, node = file->Parent(node)) {
-    switch (file->Type(node)) {
-      case paAssignment_pattern: {
-        if (node != pattern) {
-          ++nested;
-        }
-        const auto match = contexts.patterns.find(AstLocation(file, node));
-        if (match == contexts.patterns.end() || match->second == nullptr) {
-          break;
-        }
-        const auto binding = contexts.targets.find(match->second);
-        if (binding == contexts.targets.end() || binding->second == nullptr) {
-          break;
-        }
-        const auto& target = *binding->second;
-        const auto module = EnclosingModule(file, node);
-        const auto targetLocation = UhdmLocation(target);
-        if (!module || !targetLocation) {
-          return {};
-        }
-        SL::NodeId found;
-        for (const auto kind :
-             {paVariable_decl_assignment, paNet_decl_assignment}) {
-          for (const auto declaration : file->sl_collect_all(module, kind)) {
-            const auto name = file->Child(declaration);
-            if (name && file->SymName(name) == target.VpiName() &&
-                AstLocation(file, declaration) == *targetLocation) {
-              if (found) {
-                return {};
-              }
-              found = declaration;
-            }
-          }
-        }
-        if (found) {
-          return {found, nested};
-        }
-        break;  // Ports may only be identifiable by their lexical AST binding.
-      }
-      case paVariable_decl_assignment:
-      case paNet_decl_assignment:
-        return {node, nested};
-      case paAnsi_port_declaration:
-        return {AnsiPortName(file, node), nested};
-      case paConcatenation:
-        if (TypedPatternBody(file, file->Parent(node)) != node) {
-          return {};
-        }
-        if (node != pattern) {
-          ++nested;
-        }
-        break;
-      case paCast:
-        if (TypedPatternBody(file, node) == previous) {
-          return {{}, nested, file->Child(node)};
-        }
-        return {};
-      case paOperator_assignment:
-      case paNonblocking_assignment:
-      case paNet_assignment:
-      case paVariable_assignment:
-        return FindLvalueDeclaration(file, node, previous, nested,
-                                     declarations);
-      case paAssignment_pattern_expression:
-      case paConstant_assignment_pattern_expression:
-      case paConstant_primary:
-      case paConstant_expression:
-      case paPrimary:
-      case paExpression:
-        if (file->Child(node) != previous || file->Sibling(previous)) {
-          return {};
-        }
-        break;
-      default:
-        return {};
-    }
-  }
-  return {};
 }
 
 auto SmallInteger(const IntegralValue& value) -> std::optional<int> {
@@ -1968,6 +1876,95 @@ auto FindLvalueDeclaration(const SL::FileContent* file, SL::NodeId assignment,
                   IsPortName(file, declaration))
              ? PatternTarget{declaration, nested, {}}
              : PatternTarget{};
+}
+
+auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
+                          const PatternContexts& contexts,
+                          Declarations& declarations) -> PatternTarget {
+  using enum SL::VObjectType;
+  size_t nested = 0;
+  SL::NodeId previous;
+  for (auto node = pattern; node; previous = node, node = file->Parent(node)) {
+    switch (file->Type(node)) {
+      case paAssignment_pattern: {
+        if (node != pattern) {
+          ++nested;
+        }
+        const auto match = contexts.patterns.find(AstLocation(file, node));
+        if (match == contexts.patterns.end() || match->second == nullptr) {
+          break;
+        }
+        const auto binding = contexts.targets.find(match->second);
+        if (binding == contexts.targets.end() || binding->second == nullptr) {
+          break;
+        }
+        const auto& target = *binding->second;
+        const auto module = EnclosingModule(file, node);
+        const auto targetLocation = UhdmLocation(target);
+        if (!module || !targetLocation) {
+          return {};
+        }
+        SL::NodeId found;
+        for (const auto kind :
+             {paVariable_decl_assignment, paNet_decl_assignment}) {
+          for (const auto declaration : file->sl_collect_all(module, kind)) {
+            const auto name = file->Child(declaration);
+            if (name && file->SymName(name) == target.VpiName() &&
+                AstLocation(file, declaration) == *targetLocation) {
+              if (found) {
+                return {};
+              }
+              found = declaration;
+            }
+          }
+        }
+        // Surelog may bind a reference to a later shadowing declaration.
+        // Accept its semantic target only when lexical lookup at the pattern
+        // confirms the same declaration; otherwise use the AST lvalue path.
+        if (found && declarations.Find(file, node, target.VpiName()) == found) {
+          return {found, nested};
+        }
+        break;  // Ports may only be identifiable by their lexical AST binding.
+      }
+      case paVariable_decl_assignment:
+      case paNet_decl_assignment:
+        return {node, nested};
+      case paAnsi_port_declaration:
+        return {AnsiPortName(file, node), nested};
+      case paConcatenation:
+        if (TypedPatternBody(file, file->Parent(node)) != node) {
+          return {};
+        }
+        if (node != pattern) {
+          ++nested;
+        }
+        break;
+      case paCast:
+        if (TypedPatternBody(file, node) == previous) {
+          return {{}, nested, file->Child(node)};
+        }
+        return {};
+      case paOperator_assignment:
+      case paNonblocking_assignment:
+      case paNet_assignment:
+      case paVariable_assignment:
+        return FindLvalueDeclaration(file, node, previous, nested,
+                                     declarations);
+      case paAssignment_pattern_expression:
+      case paConstant_assignment_pattern_expression:
+      case paConstant_primary:
+      case paConstant_expression:
+      case paPrimary:
+      case paExpression:
+        if (file->Child(node) != previous || file->Sibling(previous)) {
+          return {};
+        }
+        break;
+      default:
+        return {};
+    }
+  }
+  return {};
 }
 
 struct FixedArrayIndex {};
