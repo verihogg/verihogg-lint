@@ -43,6 +43,51 @@ auto FindIndexScope(const SL::FileContent* fileContent, SL::NodeId node)
   return SL::InvalidNodeId;
 }
 
+auto FindPortIndexDeclaration(const SL::FileContent* fileContent,
+                              SL::NodeId scope, std::string_view name)
+    -> SL::NodeId {
+  using enum SL::VObjectType;
+  if (fileContent->Type(scope) != paModule_declaration) {
+    return SL::InvalidNodeId;
+  }
+  const SL::VObjectTypeUnorderedSet portDeclarations = {
+      paAnsi_port_declaration, paList_of_port_identifiers,
+      paList_of_variable_identifiers, paList_of_variable_port_identifiers};
+  for (const auto declaration :
+       fileContent->sl_collect_all(scope, portDeclarations)) {
+    if (FindIndexScope(fileContent, declaration) != scope) {
+      continue;
+    }
+    if (fileContent->Type(declaration) == paAnsi_port_declaration) {
+      const auto header = fileContent->Child(declaration);
+      if (!header || (fileContent->Type(header) != paNet_port_header &&
+                      fileContent->Type(header) != paVariable_port_header)) {
+        continue;
+      }
+      const auto identifier = fileContent->Sibling(header);
+      if (identifier && fileContent->Type(identifier) == slStringConst &&
+          fileContent->SymName(identifier) == name) {
+        return identifier;
+      }
+    } else {
+      const auto owner = fileContent->Parent(declaration);
+      const auto kind = fileContent->Type(owner);
+      if (kind != paInput_declaration && kind != paOutput_declaration &&
+          kind != paInout_declaration) {
+        continue;
+      }
+      for (auto identifier = fileContent->Child(declaration); identifier;
+           identifier = fileContent->Sibling(identifier)) {
+        if (fileContent->Type(identifier) == slStringConst &&
+            fileContent->SymName(identifier) == name) {
+          return identifier;
+        }
+      }
+    }
+  }
+  return SL::InvalidNodeId;
+}
+
 auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
     -> SL::NodeId {
   const auto kName = fileContent->SymName(node);
@@ -58,6 +103,9 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
           fileContent->SymName(kDeclaredName) == kName) {
         return SL::InvalidNodeId;
       }
+    }
+    if (const auto port = FindPortIndexDeclaration(fileContent, scope, kName)) {
+      return port;
     }
     for (const auto declaration : fileContent->sl_collect_all(
              scope, SL::VObjectType::paVariable_declaration)) {
