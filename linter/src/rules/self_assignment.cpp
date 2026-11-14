@@ -146,9 +146,24 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
     case SL::VObjectType::paComplex_func_call:
     case SL::VObjectType::paSelect:
     case SL::VObjectType::paBit_select:
+    case SL::VObjectType::paPart_select_range:
+    case SL::VObjectType::paConstant_range:
+    case SL::VObjectType::paIndexed_range:
       break;
+    case SL::VObjectType::paIncPartSelectOp:
+    case SL::VObjectType::paDecPartSelectOp:
+      path.emplace_back(kType, "", SL::InvalidNodeId);
+      return true;
     default:
       return false;
+  }
+  // Preserve range boundaries and distinguish [left:right], [base+:width]
+  // and [base-:width], while applying the same purity checks to their bounds.
+  const bool kIsRange = kType == SL::VObjectType::paPart_select_range ||
+                        kType == SL::VObjectType::paConstant_range ||
+                        kType == SL::VObjectType::paIndexed_range;
+  if (kIsRange) {
+    path.emplace_back(kType, "[", SL::InvalidNodeId);
   }
   for (auto child = fileContent->Child(node); child;
        child = fileContent->Sibling(child)) {
@@ -162,12 +177,16 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
     if (kIsIndex) {
       path.emplace_back(SL::VObjectType::paBit_select, "[", SL::InvalidNodeId);
     }
-    if (!AppendReference(fileContent, child, path, insideIndex || kIsIndex)) {
+    if (!AppendReference(fileContent, child, path,
+                         insideIndex || kIsIndex || kIsRange)) {
       return false;
     }
     if (kIsIndex) {
       path.emplace_back(SL::VObjectType::paBit_select, "]", SL::InvalidNodeId);
     }
+  }
+  if (kIsRange) {
+    path.emplace_back(kType, "]", SL::InvalidNodeId);
   }
   return true;
 }
