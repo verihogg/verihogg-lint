@@ -16,7 +16,7 @@ namespace {
 using ReferencePath =
     std::vector<std::tuple<SL::VObjectType, std::string_view, SL::NodeId>>;
 
-// Deliberately limit index lookup to procedural blocks and their module.
+// Limit index lookup to sequential blocks, for loops and their module.
 // Other scopes require bindings that are not available on these syntax nodes.
 auto FindIndexScope(const SL::FileContent* fileContent, SL::NodeId node)
     -> SL::NodeId {
@@ -26,10 +26,14 @@ auto FindIndexScope(const SL::FileContent* fileContent, SL::NodeId node)
       case SL::VObjectType::paSeq_block:
       case SL::VObjectType::paModule_declaration:
         return parent;
+      case SL::VObjectType::paLoop_statement:
+        return fileContent->Type(fileContent->Child(parent)) ==
+                       SL::VObjectType::paFOR
+                   ? parent
+                   : SL::InvalidNodeId;
       case SL::VObjectType::paFunction_declaration:
       case SL::VObjectType::paTask_declaration:
       case SL::VObjectType::paClass_declaration:
-      case SL::VObjectType::paLoop_statement:
       case SL::VObjectType::paPar_block:
       case SL::VObjectType::paGenerate_region:
       case SL::VObjectType::paGenerate_begin_end_block:
@@ -93,6 +97,30 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
   const auto kName = fileContent->SymName(node);
   for (auto scope = FindIndexScope(fileContent, node); scope;
        scope = FindIndexScope(fileContent, scope)) {
+    if (fileContent->Type(scope) == SL::VObjectType::paLoop_statement) {
+      const auto initialization =
+          fileContent->Sibling(fileContent->Child(scope));
+      if (initialization && fileContent->Type(initialization) ==
+                                SL::VObjectType::paFor_initialization) {
+        for (auto declaration = fileContent->Child(initialization); declaration;
+             declaration = fileContent->Sibling(declaration)) {
+          if (fileContent->Type(declaration) !=
+              SL::VObjectType::paFor_variable_declaration) {
+            continue;
+          }
+          for (auto identifier = fileContent->Child(declaration); identifier;
+               identifier = fileContent->Sibling(identifier)) {
+            if (fileContent->Type(identifier) ==
+                    SL::VObjectType::slStringConst &&
+                fileContent->SymName(identifier) == kName) {
+              return identifier;
+            }
+          }
+        }
+      }
+      // Assignment-only initializations introduce no names in the loop scope.
+      continue;
+    }
     const SL::VObjectTypeUnorderedSet otherNames = {
         SL::VObjectType::paParam_assignment,
         SL::VObjectType::paEnum_name_declaration};
