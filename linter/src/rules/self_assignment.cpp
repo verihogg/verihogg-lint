@@ -16,29 +16,32 @@ namespace {
 using ReferencePath =
     std::vector<std::tuple<SL::VObjectType, std::string_view, SL::NodeId>>;
 
-// Limit index lookup to sequential blocks, for loops and their module.
-// Other scopes require bindings that are not available on these syntax nodes.
+// Walk lexical scopes whose simple value declarations can be identified in AST.
+// Class member/inheritance lookup remains outside this structural check.
 auto FindIndexScope(const SL::FileContent* fileContent, SL::NodeId node)
     -> SL::NodeId {
   for (auto parent = fileContent->Parent(node); parent;
        parent = fileContent->Parent(parent)) {
     switch (fileContent->Type(parent)) {
       case SL::VObjectType::paSeq_block:
-      case SL::VObjectType::paModule_declaration:
-        return parent;
-      case SL::VObjectType::paLoop_statement:
-        return fileContent->Type(fileContent->Child(parent)) ==
-                       SL::VObjectType::paFOR
-                   ? parent
-                   : SL::InvalidNodeId;
-      case SL::VObjectType::paFunction_declaration:
-      case SL::VObjectType::paTask_declaration:
-      case SL::VObjectType::paClass_declaration:
       case SL::VObjectType::paPar_block:
-      case SL::VObjectType::paGenerate_region:
-      case SL::VObjectType::paGenerate_begin_end_block:
+      case SL::VObjectType::paModule_declaration:
       case SL::VObjectType::paInterface_declaration:
       case SL::VObjectType::paProgram_declaration:
+      case SL::VObjectType::paFunction_declaration:
+      case SL::VObjectType::paTask_declaration:
+      case SL::VObjectType::paGenerate_begin_end_block:
+      case SL::VObjectType::paLoop_generate_construct:
+        return parent;
+      case SL::VObjectType::paLoop_statement:
+        if (const auto keyword = fileContent->Type(fileContent->Child(parent));
+            keyword == SL::VObjectType::paFOR ||
+            keyword == SL::VObjectType::paFOREACH) {
+          return parent;
+        }
+        break;  // Other procedural loops introduce no index declarations.
+      case SL::VObjectType::paClass_declaration:
+      case SL::VObjectType::paPackage_declaration:
         return SL::InvalidNodeId;
       default:
         break;
@@ -51,18 +54,27 @@ auto FindPortIndexDeclaration(const SL::FileContent* fileContent,
                               SL::NodeId scope, std::string_view name)
     -> SL::NodeId {
   using enum SL::VObjectType;
-  if (fileContent->Type(scope) != paModule_declaration) {
-    return SL::InvalidNodeId;
-  }
   const SL::VObjectTypeUnorderedSet portDeclarations = {
-      paAnsi_port_declaration, paList_of_port_identifiers,
-      paList_of_variable_identifiers, paList_of_variable_port_identifiers};
+      paAnsi_port_declaration,
+      paList_of_port_identifiers,
+      paList_of_variable_identifiers,
+      paList_of_variable_port_identifiers,
+      paTf_port_item,
+      paList_of_tf_variable_identifiers};
   for (const auto declaration :
        fileContent->sl_collect_all(scope, portDeclarations)) {
     if (FindIndexScope(fileContent, declaration) != scope) {
       continue;
     }
-    if (fileContent->Type(declaration) == paAnsi_port_declaration) {
+    if (fileContent->Type(declaration) == paTf_port_item) {
+      for (auto identifier = fileContent->Child(declaration); identifier;
+           identifier = fileContent->Sibling(identifier)) {
+        if (fileContent->Type(identifier) == slStringConst &&
+            fileContent->SymName(identifier) == name) {
+          return identifier;
+        }
+      }
+    } else if (fileContent->Type(declaration) == paAnsi_port_declaration) {
       const auto header = fileContent->Child(declaration);
       if (!header || (fileContent->Type(header) != paNet_port_header &&
                       fileContent->Type(header) != paVariable_port_header)) {
@@ -77,7 +89,7 @@ auto FindPortIndexDeclaration(const SL::FileContent* fileContent,
       const auto owner = fileContent->Parent(declaration);
       const auto kind = fileContent->Type(owner);
       if (kind != paInput_declaration && kind != paOutput_declaration &&
-          kind != paInout_declaration) {
+          kind != paInout_declaration && kind != paTf_port_declaration) {
         continue;
       }
       for (auto identifier = fileContent->Child(declaration); identifier;
@@ -92,12 +104,54 @@ auto FindPortIndexDeclaration(const SL::FileContent* fileContent,
   return SL::InvalidNodeId;
 }
 
+auto HasNonValueIndexName(const SL::FileContent* fileContent, SL::NodeId scope,
+                          std::string_view name) -> bool {
+  using enum SL::VObjectType;
+  for (const auto declaration : fileContent->sl_collect_all(
+           scope, {paFunction_body_declaration, paTask_body_declaration,
+                   paFunction_prototype, paType_declaration})) {
+    const bool body =
+        fileContent->Type(declaration) == paFunction_body_declaration ||
+        fileContent->Type(declaration) == paTask_body_declaration;
+    const auto owner = body ? fileContent->Parent(declaration) : declaration;
+    if (FindIndexScope(fileContent, owner) != scope) {
+      continue;
+    }
+    for (auto child = fileContent->Child(declaration); child;
+         child = fileContent->Sibling(child)) {
+      if (fileContent->Type(child) == slStringConst &&
+          fileContent->SymName(child) == name) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
     -> SL::NodeId {
   const auto kName = fileContent->SymName(node);
   for (auto scope = FindIndexScope(fileContent, node); scope;
        scope = FindIndexScope(fileContent, scope)) {
+    // A local function/type must not fall through to an outer value of the
+    // same name. In particular, bare no-argument calls are not pure indices.
+    if (HasNonValueIndexName(fileContent, scope, kName)) {
+      return SL::InvalidNodeId;
+    }
     if (fileContent->Type(scope) == SL::VObjectType::paLoop_statement) {
+      for (const auto variables : fileContent->sl_collect_all(
+               scope, SL::VObjectType::paLoop_variables)) {
+        if (FindIndexScope(fileContent, variables) != scope) {
+          continue;
+        }
+        for (auto identifier = fileContent->Child(variables); identifier;
+             identifier = fileContent->Sibling(identifier)) {
+          if (fileContent->Type(identifier) == SL::VObjectType::slStringConst &&
+              fileContent->SymName(identifier) == kName) {
+            return identifier;
+          }
+        }
+      }
       const auto initialization =
           fileContent->Sibling(fileContent->Child(scope));
       if (initialization && fileContent->Type(initialization) ==
@@ -120,6 +174,16 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
       }
       // Assignment-only initializations introduce no names in the loop scope.
       continue;
+    }
+    if (fileContent->Type(scope) ==
+        SL::VObjectType::paLoop_generate_construct) {
+      const auto initialization = fileContent->Child(scope);
+      const auto identifier = fileContent->Child(initialization);
+      if (fileContent->Type(initialization) ==
+              SL::VObjectType::paGenvar_initialization &&
+          fileContent->SymName(identifier) == kName) {
+        return identifier;
+      }
     }
     const SL::VObjectTypeUnorderedSet constants = {
         SL::VObjectType::paParam_assignment,
@@ -144,26 +208,6 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
     for (const auto declaration : fileContent->sl_collect_all(
              scope, SL::VObjectType::paVariable_declaration)) {
       if (FindIndexScope(fileContent, declaration) != scope) {
-        continue;
-      }
-      bool isDirectDeclaration = true;
-      for (auto parent = fileContent->Parent(declaration); parent != scope;
-           parent = fileContent->Parent(parent)) {
-        switch (fileContent->Type(parent)) {
-          case SL::VObjectType::paData_declaration:
-          case SL::VObjectType::paBlock_item_declaration:
-          case SL::VObjectType::paPackage_or_generate_item_declaration:
-          case SL::VObjectType::paModule_or_generate_item_declaration:
-          case SL::VObjectType::paModule_common_item:
-          case SL::VObjectType::paModule_or_generate_item:
-          case SL::VObjectType::paNon_port_module_item:
-            continue;
-          default:
-            isDirectDeclaration = false;
-        }
-        break;
-      }
-      if (!isDirectDeclaration) {
         continue;
       }
       for (auto child = fileContent->Child(declaration); child;
