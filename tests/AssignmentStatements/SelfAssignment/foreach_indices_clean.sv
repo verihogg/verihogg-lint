@@ -10,7 +10,7 @@ module foreach_indices_clean;
       items[i].x = items[j].x;
       q[i +: 4] = q[j +: 4];
       q[i +: 4] = q[i -: 4];
-      a[i++] = a[i++];
+      a[cursor++] = a[cursor++];
       a[next_index()] = a[next_index()];
       foreach (a[i]) a[i] = a[j];
     end

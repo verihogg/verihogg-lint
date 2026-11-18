@@ -225,8 +225,37 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
         }
       }
     }
+    for (const auto declaration : fileContent->sl_collect_all(
+             scope, SL::VObjectType::paNet_decl_assignment)) {
+      const auto identifier = fileContent->Child(declaration);
+      if (FindIndexScope(fileContent, declaration) == scope && identifier &&
+          fileContent->Type(identifier) == SL::VObjectType::slStringConst &&
+          fileContent->SymName(identifier) == kName) {
+        return identifier;
+      }
+    }
   }
   return SL::InvalidNodeId;
+}
+
+auto ReferenceType(SL::VObjectType type) -> SL::VObjectType {
+  using enum SL::VObjectType;
+  // Continuous and procedural lvalues use different wrappers for the same
+  // reference. Normalize only those wrappers, retaining selector boundaries.
+  switch (type) {
+    case paNet_lvalue:
+      return paVariable_lvalue;
+    case paConstant_select:
+      return paSelect;
+    case paConstant_bit_select:
+      return paBit_select;
+    case paConstant_part_select_range:
+      return paPart_select_range;
+    case paConstant_indexed_range:
+      return paIndexed_range;
+    default:
+      return type;
+  }
 }
 
 // Accept only direct references and side-effect-free, simple selectors.
@@ -234,7 +263,7 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
 // matter.
 auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
                      ReferencePath& path, bool insideIndex = false) -> bool {
-  const auto kType = fileContent->Type(node);
+  const auto kType = ReferenceType(fileContent->Type(node));
   if (kType == SL::VObjectType::paVariable_lvalue) {
     const auto kBase = fileContent->Child(node);
     if (!kBase || fileContent->Type(kBase) !=
@@ -326,11 +355,25 @@ void CheckSelfAssignment(const SL::FileContent* fileContent,
   }
   const SL::VObjectTypeUnorderedSet assignmentTypes = {
       SL::VObjectType::paOperator_assignment,
-      SL::VObjectType::paNonblocking_assignment};
+      SL::VObjectType::paNonblocking_assignment,
+      SL::VObjectType::paNet_assignment,
+      SL::VObjectType::paVariable_assignment};
   for (const auto kAssignmentNode : fileContent->sl_collect_all(
            fileContent->getRootNode(), assignmentTypes)) {
+    const auto kKind = fileContent->Type(kAssignmentNode);
+    if (kKind == SL::VObjectType::paNet_assignment ||
+        kKind == SL::VObjectType::paVariable_assignment) {
+      const auto list = fileContent->Parent(kAssignmentNode);
+      const auto owner = fileContent->Parent(list);
+      // Exclude procedural assign/force and continuous delays/drive strengths;
+      // their effects are not established by reference equality alone.
+      if (fileContent->Type(owner) != SL::VObjectType::paContinuous_assign ||
+          fileContent->Child(owner) != list) {
+        continue;
+      }
+    }
     const auto kLeftExpression = fileContent->Child(kAssignmentNode);
-    if (!kLeftExpression || fileContent->Type(kLeftExpression) !=
+    if (!kLeftExpression || ReferenceType(fileContent->Type(kLeftExpression)) !=
                                 SL::VObjectType::paVariable_lvalue) {
       continue;
     }
