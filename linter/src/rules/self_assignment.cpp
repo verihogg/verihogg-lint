@@ -121,15 +121,21 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
       // Assignment-only initializations introduce no names in the loop scope.
       continue;
     }
-    const SL::VObjectTypeUnorderedSet otherNames = {
+    const SL::VObjectTypeUnorderedSet constants = {
         SL::VObjectType::paParam_assignment,
         SL::VObjectType::paEnum_name_declaration};
     for (const auto declaration :
-         fileContent->sl_collect_all(scope, otherNames)) {
+         fileContent->sl_collect_all(scope, constants)) {
       const auto kDeclaredName = fileContent->Child(declaration);
       if (FindIndexScope(fileContent, declaration) == scope && kDeclaredName &&
           fileContent->SymName(kDeclaredName) == kName) {
-        return SL::InvalidNodeId;
+        // Type parameters use Param_assignment too, but are not index values.
+        const auto owner =
+            fileContent->Parent(fileContent->Parent(declaration));
+        const auto keyword = fileContent->Child(owner);
+        return keyword && fileContent->Type(keyword) == SL::VObjectType::paTYPE
+                   ? SL::InvalidNodeId
+                   : kDeclaredName;
       }
     }
     if (const auto port = FindPortIndexDeclaration(fileContent, scope, kName)) {
@@ -197,7 +203,7 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
     auto declaration = SL::InvalidNodeId;
     if (insideIndex && kType == SL::VObjectType::slStringConst) {
       // A bare name may also be a no-argument function call. Require a
-      // visible variable declaration and compare its identity, not just text.
+      // visible value declaration and compare its identity, not just text.
       if (fileContent->Type(fileContent->Parent(node)) !=
           SL::VObjectType::paPrimary_literal) {
         return false;
