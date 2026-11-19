@@ -209,3 +209,19 @@
    
 - `ILLEGAL_CHECKER_INSTANCE`
    Instance # of checker # not allowed in procedural code of checker
+
+- `NONBLOCKING_ASSIGNMENT_IN_FUNCTION`
+  Non-blocking assignments are not allowed in functions, including constructors
+
+- `ALWAYS_ASSIGNMENT_KIND`
+  Require non-blocking assignments in 'always_ff' and blocking assignments in
+  'always_comb'; the initialization, condition and step of 'for' loops are excluded
+
+- `SELF_ASSIGNMENT`
+  Do not assign a variable to itself using structurally identical references.
+  See [scope and limitations](../linter/src/rules/self_assignment.md)
+
+- `DUPLICATE_ASSIGNMENT_PATTERN_KEY`
+  No duplicate structure/array assignment pattern keys. Supported constant
+  indices are compared numerically when the target index context is resolved.
+  See [scope and limitations](../linter/src/rules/duplicate_assignment_pattern_key.md)
