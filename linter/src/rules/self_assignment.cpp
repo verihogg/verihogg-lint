@@ -271,8 +271,14 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
       return false;
     }
   }
+  // Surelog represents exact one-bit binary literals as dedicated tokens.
+  // Preserve their types so zero and one remain distinct reference components.
   if (kType == SL::VObjectType::slStringConst ||
-      kType == SL::VObjectType::slIntConst) {
+      kType == SL::VObjectType::slIntConst ||
+      kType == SL::VObjectType::paNumber_1Tickb0 ||
+      kType == SL::VObjectType::paNumber_1Tickb1 ||
+      kType == SL::VObjectType::paNumber_1TickB0 ||
+      kType == SL::VObjectType::paNumber_1TickB1) {
     auto declaration = SL::InvalidNodeId;
     if (insideIndex && kType == SL::VObjectType::slStringConst) {
       // A bare name may also be a no-argument function call. Require a
