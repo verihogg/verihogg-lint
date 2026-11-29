@@ -139,9 +139,6 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
       return PackedDimensions(file, child, {1, isSigned, 0}, lookup);
     }
   }
-  if (!type) {
-    return {};
-  }
   const bool wrapped = file->Type(type) == paData_type;
   const auto base = wrapped ? file->Child(type) : type;
   if (!base) {
