@@ -10,7 +10,10 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <iomanip>
 #include <memory>
+#include <ostream>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +41,15 @@ struct AssignmentCase {
   verihogg_lint::LintIdEnum diagnostic =
       verihogg_lint::LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION;
 };
+
+void PrintTo(const AssignmentCase& testCase, std::ostream* output) {
+  std::ostringstream diagnostic;
+  diagnostic << "LN" << std::setfill('0') << std::setw(4)
+             << static_cast<unsigned>(testCase.diagnostic);
+  *output << "AssignmentCase{fixture=" << std::quoted(testCase.filename)
+          << ", diagnostic=" << diagnostic.str()
+          << ", waiver=" << (testCase.waive ? "true" : "false") << '}';
+}
 
 auto AlwaysCase(const std::string& filename, std::vector<unsigned> lines,
                 std::vector<unsigned> columns, bool waive = false)
@@ -70,6 +82,15 @@ auto DuplicateKeyCase(const std::string& filename, std::vector<unsigned> lines,
           std::move(columns),
           nullptr,
           verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY};
+}
+
+TEST(AssignmentCasePrinting, IncludesFixtureDiagnosticAndWaiver) {
+  EXPECT_EQ(::testing::PrintToString(SelfCase("direct.sv", {4}, {5}, true)),
+            "AssignmentCase{fixture=\"SelfAssignment/direct.sv\", "
+            "diagnostic=LN0812, waiver=true}");
+  EXPECT_EQ(::testing::PrintToString(DuplicateKeyCase("clean.sv", {}, {})),
+            "AssignmentCase{fixture=\"DuplicateKeys/clean.sv\", "
+            "diagnostic=LN0813, waiver=false}");
 }
 
 class AssignmentStatementsTest
