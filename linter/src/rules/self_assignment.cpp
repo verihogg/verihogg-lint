@@ -3,6 +3,7 @@
 #include <Surelog/Common/NodeId.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
 
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -55,8 +56,21 @@ auto FindIndexScope(const SL::FileContent* fileContent, SL::NodeId node)
   return SL::InvalidNodeId;
 }
 
+auto FindDirectName(const SL::FileContent* fileContent, SL::NodeId parent,
+                    std::string_view name) -> SL::NodeId {
+  for (auto child = fileContent->Child(parent); child;
+       child = fileContent->Sibling(child)) {
+    if (fileContent->Type(child) == SL::VObjectType::slStringConst &&
+        fileContent->SymName(child) == name) {
+      return child;
+    }
+  }
+  return SL::InvalidNodeId;
+}
+
 auto FindPortIndexDeclaration(const SL::FileContent* fileContent,
-                              SL::NodeId scope, std::string_view name)
+                              SL::NodeId scope, std::string_view name,
+                              std::span<const SL::NodeId> declarations)
     -> SL::NodeId {
   using enum SL::VObjectType;
   const SL::VObjectTypeUnorderedSet portDeclarations = {
@@ -66,18 +80,17 @@ auto FindPortIndexDeclaration(const SL::FileContent* fileContent,
       paList_of_variable_port_identifiers,
       paTf_port_item,
       paList_of_tf_variable_identifiers};
-  for (const auto declaration :
-       fileContent->sl_collect_all(scope, portDeclarations)) {
+  for (const auto declaration : declarations) {
+    if (!portDeclarations.contains(fileContent->Type(declaration))) {
+      continue;
+    }
     if (FindIndexScope(fileContent, declaration) != scope) {
       continue;
     }
     if (fileContent->Type(declaration) == paTf_port_item) {
-      for (auto identifier = fileContent->Child(declaration); identifier;
-           identifier = fileContent->Sibling(identifier)) {
-        if (fileContent->Type(identifier) == slStringConst &&
-            fileContent->SymName(identifier) == name) {
-          return identifier;
-        }
+      if (const auto identifier =
+              FindDirectName(fileContent, declaration, name)) {
+        return identifier;
       }
     } else if (fileContent->Type(declaration) == paAnsi_port_declaration) {
       const auto header = fileContent->Child(declaration);
@@ -97,12 +110,9 @@ auto FindPortIndexDeclaration(const SL::FileContent* fileContent,
           kind != paInout_declaration && kind != paTf_port_declaration) {
         continue;
       }
-      for (auto identifier = fileContent->Child(declaration); identifier;
-           identifier = fileContent->Sibling(identifier)) {
-        if (fileContent->Type(identifier) == slStringConst &&
-            fileContent->SymName(identifier) == name) {
-          return identifier;
-        }
+      if (const auto identifier =
+              FindDirectName(fileContent, declaration, name)) {
+        return identifier;
       }
     }
   }
@@ -110,11 +120,16 @@ auto FindPortIndexDeclaration(const SL::FileContent* fileContent,
 }
 
 auto HasNonValueIndexName(const SL::FileContent* fileContent, SL::NodeId scope,
-                          std::string_view name) -> bool {
+                          std::string_view name,
+                          std::span<const SL::NodeId> declarations) -> bool {
   using enum SL::VObjectType;
-  for (const auto declaration : fileContent->sl_collect_all(
-           scope, {paFunction_body_declaration, paTask_body_declaration,
-                   paFunction_prototype, paType_declaration})) {
+  for (const auto declaration : declarations) {
+    const auto kind = fileContent->Type(declaration);
+    if (kind != paFunction_body_declaration &&
+        kind != paTask_body_declaration && kind != paFunction_prototype &&
+        kind != paType_declaration) {
+      continue;
+    }
     const bool body =
         fileContent->Type(declaration) == paFunction_body_declaration ||
         fileContent->Type(declaration) == paTask_body_declaration;
@@ -133,49 +148,110 @@ auto HasNonValueIndexName(const SL::FileContent* fileContent, SL::NodeId scope,
   return false;
 }
 
+auto FindLoopIndexDeclaration(const SL::FileContent* fileContent,
+                              SL::NodeId scope, std::string_view name,
+                              std::span<const SL::NodeId> declarations)
+    -> SL::NodeId {
+  for (const auto variables : declarations) {
+    if (fileContent->Type(variables) != SL::VObjectType::paLoop_variables ||
+        FindIndexScope(fileContent, variables) != scope) {
+      continue;
+    }
+    if (const auto identifier = FindDirectName(fileContent, variables, name)) {
+      return identifier;
+    }
+  }
+  const auto initialization = fileContent->Sibling(fileContent->Child(scope));
+  if (initialization && fileContent->Type(initialization) ==
+                            SL::VObjectType::paFor_initialization) {
+    for (auto declaration = fileContent->Child(initialization); declaration;
+         declaration = fileContent->Sibling(declaration)) {
+      if (fileContent->Type(declaration) !=
+          SL::VObjectType::paFor_variable_declaration) {
+        continue;
+      }
+      if (const auto identifier =
+              FindDirectName(fileContent, declaration, name)) {
+        return identifier;
+      }
+    }
+  }
+  return SL::InvalidNodeId;
+}
+
+auto FindStorageIndexDeclaration(const SL::FileContent* fileContent,
+                                 SL::NodeId scope, std::string_view name,
+                                 std::span<const SL::NodeId> declarations)
+    -> SL::NodeId {
+  for (const auto declaration : declarations) {
+    if (fileContent->Type(declaration) !=
+            SL::VObjectType::paVariable_declaration ||
+        FindIndexScope(fileContent, declaration) != scope) {
+      continue;
+    }
+    for (auto child = fileContent->Child(declaration); child;
+         child = fileContent->Sibling(child)) {
+      if (fileContent->Type(child) !=
+          SL::VObjectType::paList_of_variable_decl_assignments) {
+        continue;
+      }
+      for (auto variable = fileContent->Child(child); variable;
+           variable = fileContent->Sibling(variable)) {
+        const auto kVariableName = fileContent->Child(variable);
+        if (kVariableName && fileContent->SymName(kVariableName) == name) {
+          return kVariableName;
+        }
+      }
+    }
+  }
+  for (const auto declaration : declarations) {
+    if (fileContent->Type(declaration) !=
+        SL::VObjectType::paNet_decl_assignment) {
+      continue;
+    }
+    const auto identifier = fileContent->Child(declaration);
+    if (FindIndexScope(fileContent, declaration) == scope && identifier &&
+        fileContent->Type(identifier) == SL::VObjectType::slStringConst &&
+        fileContent->SymName(identifier) == name) {
+      return identifier;
+    }
+  }
+  return SL::InvalidNodeId;
+}
+
 auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
     -> SL::NodeId {
   const auto kName = fileContent->SymName(node);
+  using enum SL::VObjectType;
+  const SL::VObjectTypeUnorderedSet declarationTypes = {
+      paFunction_body_declaration,
+      paTask_body_declaration,
+      paFunction_prototype,
+      paType_declaration,
+      paLoop_variables,
+      paParam_assignment,
+      paEnum_name_declaration,
+      paAnsi_port_declaration,
+      paList_of_port_identifiers,
+      paList_of_variable_identifiers,
+      paList_of_variable_port_identifiers,
+      paTf_port_item,
+      paList_of_tf_variable_identifiers,
+      paVariable_declaration,
+      paNet_decl_assignment};
   for (auto scope = FindIndexScope(fileContent, node); scope;
        scope = FindIndexScope(fileContent, scope)) {
+    const auto declarations =
+        fileContent->sl_collect_all(scope, declarationTypes);
     // A local function/type must not fall through to an outer value of the
     // same name. In particular, bare no-argument calls are not pure indices.
-    if (HasNonValueIndexName(fileContent, scope, kName)) {
+    if (HasNonValueIndexName(fileContent, scope, kName, declarations)) {
       return SL::InvalidNodeId;
     }
     if (fileContent->Type(scope) == SL::VObjectType::paLoop_statement) {
-      for (const auto variables : fileContent->sl_collect_all(
-               scope, SL::VObjectType::paLoop_variables)) {
-        if (FindIndexScope(fileContent, variables) != scope) {
-          continue;
-        }
-        for (auto identifier = fileContent->Child(variables); identifier;
-             identifier = fileContent->Sibling(identifier)) {
-          if (fileContent->Type(identifier) == SL::VObjectType::slStringConst &&
-              fileContent->SymName(identifier) == kName) {
-            return identifier;
-          }
-        }
-      }
-      const auto initialization =
-          fileContent->Sibling(fileContent->Child(scope));
-      if (initialization && fileContent->Type(initialization) ==
-                                SL::VObjectType::paFor_initialization) {
-        for (auto declaration = fileContent->Child(initialization); declaration;
-             declaration = fileContent->Sibling(declaration)) {
-          if (fileContent->Type(declaration) !=
-              SL::VObjectType::paFor_variable_declaration) {
-            continue;
-          }
-          for (auto identifier = fileContent->Child(declaration); identifier;
-               identifier = fileContent->Sibling(identifier)) {
-            if (fileContent->Type(identifier) ==
-                    SL::VObjectType::slStringConst &&
-                fileContent->SymName(identifier) == kName) {
-              return identifier;
-            }
-          }
-        }
+      if (const auto declaration = FindLoopIndexDeclaration(
+              fileContent, scope, kName, declarations)) {
+        return declaration;
       }
       // Assignment-only initializations introduce no names in the loop scope.
       continue;
@@ -190,11 +266,11 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
         return identifier;
       }
     }
-    const SL::VObjectTypeUnorderedSet constants = {
-        SL::VObjectType::paParam_assignment,
-        SL::VObjectType::paEnum_name_declaration};
-    for (const auto declaration :
-         fileContent->sl_collect_all(scope, constants)) {
+    for (const auto declaration : declarations) {
+      const auto kind = fileContent->Type(declaration);
+      if (kind != paParam_assignment && kind != paEnum_name_declaration) {
+        continue;
+      }
       const auto kDeclaredName = fileContent->Child(declaration);
       if (FindIndexScope(fileContent, declaration) == scope && kDeclaredName &&
           fileContent->SymName(kDeclaredName) == kName) {
@@ -207,37 +283,13 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
                    : kDeclaredName;
       }
     }
-    if (const auto port = FindPortIndexDeclaration(fileContent, scope, kName)) {
+    if (const auto port =
+            FindPortIndexDeclaration(fileContent, scope, kName, declarations)) {
       return port;
     }
-    for (const auto declaration : fileContent->sl_collect_all(
-             scope, SL::VObjectType::paVariable_declaration)) {
-      if (FindIndexScope(fileContent, declaration) != scope) {
-        continue;
-      }
-      for (auto child = fileContent->Child(declaration); child;
-           child = fileContent->Sibling(child)) {
-        if (fileContent->Type(child) !=
-            SL::VObjectType::paList_of_variable_decl_assignments) {
-          continue;
-        }
-        for (auto variable = fileContent->Child(child); variable;
-             variable = fileContent->Sibling(variable)) {
-          const auto kVariableName = fileContent->Child(variable);
-          if (kVariableName && fileContent->SymName(kVariableName) == kName) {
-            return kVariableName;
-          }
-        }
-      }
-    }
-    for (const auto declaration : fileContent->sl_collect_all(
-             scope, SL::VObjectType::paNet_decl_assignment)) {
-      const auto identifier = fileContent->Child(declaration);
-      if (FindIndexScope(fileContent, declaration) == scope && identifier &&
-          fileContent->Type(identifier) == SL::VObjectType::slStringConst &&
-          fileContent->SymName(identifier) == kName) {
-        return identifier;
-      }
+    if (const auto declaration = FindStorageIndexDeclaration(
+            fileContent, scope, kName, declarations)) {
+      return declaration;
     }
   }
   return SL::InvalidNodeId;
