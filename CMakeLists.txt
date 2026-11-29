@@ -142,6 +142,12 @@ enable_testing()
 add_subdirectory(tests)
 
 set(LINTER_SRC
+    linter/src/rules/duplicate_assignment_pattern_key.cpp
+    linter/src/rules/duplicate_assignment_pattern_key_numeric.cpp
+    linter/src/rules/duplicate_assignment_pattern_key_resolution.cpp
+    linter/src/rules/self_assignment.cpp
+    linter/src/rules/always_assignment_kind.cpp
+    linter/src/rules/nonblocking_assignment_in_function.cpp
     linter/src/main/cli.cpp
     linter/src/utils/ast_utils.cpp
     linter/src/utils/uvm_path.cpp

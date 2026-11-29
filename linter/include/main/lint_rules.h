@@ -88,6 +88,10 @@ enum LintIdEnum : uint16_t {
   LINT_DUPLICATE_CHECKER,
   LINT_UNDECLARED_CHECKER,
   LINT_ILLEGAL_CHECKER_INSTANCE,
+  LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION,
+  LINT_ALWAYS_ASSIGNMENT_KIND,
+  LINT_SELF_ASSIGNMENT,
+  LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -117,6 +121,14 @@ struct LintRuleInfo {
 };
 
 inline constexpr std::array kLintRules = {
+    LintRuleInfo{.type = LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY,
+                 .text = "Duplicate structure/array assignment pattern key"},
+    LintRuleInfo{.type = LINT_SELF_ASSIGNMENT,
+                 .text = "Do not assign a variable to itself"},
+    LintRuleInfo{.type = LINT_ALWAYS_ASSIGNMENT_KIND, .text = "%s"},
+    LintRuleInfo{
+        .type = LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION,
+        .text = "Non-blocking assignments are not allowed in functions"},
     LintRuleInfo{.type = LINT_CLASS_VARIABLE_LIFETIME,
                  .text = "Class variable '%s' cannot use automatic lifetime"},
     LintRuleInfo{.type = LINT_DPI_DECLARATION_STRING,

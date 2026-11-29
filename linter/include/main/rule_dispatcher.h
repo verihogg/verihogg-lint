@@ -9,12 +9,14 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include "fix/replacement.h"
 #include "fix/source_manager.h"
 #include "main/lint_diagnostics.h"
 #include "main/lint_rules.h"
+#include "rules/always_assignment_kind.h"
 #include "rules/assignment_pattern.h"
 #include "rules/assignment_pattern_context.h"
 #include "rules/assignment_pattern_values.h"
@@ -25,6 +27,7 @@
 #include "rules/covergroup_expression.h"
 #include "rules/coverpoint_expression_type.h"
 #include "rules/dpi_decl_string.h"
+#include "rules/duplicate_assignment_pattern_key.h"
 #include "rules/duplicate_checker.h"
 #include "rules/duplicate_class.h"
 #include "rules/duplicate_constructor.h"
@@ -72,6 +75,7 @@
 #include "rules/multiple_bins.h"
 #include "rules/multiple_dot_star_connection.h"
 #include "rules/nof_parameter_override.h"
+#include "rules/nonblocking_assignment_in_function.h"
 #include "rules/parameter_dynamic_array.h"
 #include "rules/parameter_override.h"
 #include "rules/prototype_return_data_type.h"
@@ -79,6 +83,7 @@
 #include "rules/scalar_assignment_pattern.h"
 #include "rules/select_in_event_control.h"
 #include "rules/select_in_weight.h"
+#include "rules/self_assignment.h"
 #include "rules/system_function_arguments.h"
 #include "rules/target_unpacked_array_concatenation.h"
 #include "rules/task_implemention_scope.h"
@@ -135,7 +140,33 @@ struct UhdmRule {
       check;
 };
 
+// Runs once on the filtered source set. That set also bounds declaration
+// lookup.
+struct FilteredGlobalRule {
+  std::string_view idName;
+  std::string_view description;
+  std::function<void(std::span<const SURELOG::FileContent* const>,
+                     SURELOG::ErrorContainer*, SURELOG::SymbolTable*)>
+      check;
+};
+
+const auto filteredGlobalRules = std::to_array<FilteredGlobalRule>({
+    {.idName = "DUPLICATE_ASSIGNMENT_PATTERN_KEY",
+     .description = "No duplicate structure/array assignment pattern keys",
+     .check = CheckDuplicateAssignmentPatternKey},
+});
+
 const auto allRules = std::to_array<Rule>({
+    {.idName = "SELF_ASSIGNMENT",
+     .description = "Do not assign a variable to itself",
+     .check = CheckSelfAssignment},
+    {.idName = "ALWAYS_ASSIGNMENT_KIND",
+     .description = "Require non-blocking assignments in always_ff and "
+                    "blocking assignments in always_comb",
+     .check = CheckAlwaysAssignmentKind},
+    {.idName = "NONBLOCKING_ASSIGNMENT_IN_FUNCTION",
+     .description = "Non-blocking assignments are not allowed in functions",
+     .check = CheckNonblockingAssignmentInFunction},
     {.idName = "ASSIGNMENT_PATTERN_CONTEXT",
      .description =
          "Assignment pattern not allowed outside assignment-like context",
@@ -416,9 +447,9 @@ const auto uhdmRules = std::to_array<UhdmRule>({
 
 constexpr size_t AllUhdmRulesSize = uhdmRules.size();
 
-constexpr size_t TotalRuleCount = AllRulesSize + AllFixableRulesSize +
-                                  AllGlobalRulesSize +
-                                  AllFixableGlobalRulesSize + AllUhdmRulesSize;
+constexpr size_t TotalRuleCount =
+    AllRulesSize + AllFixableRulesSize + AllGlobalRulesSize +
+    AllFixableGlobalRulesSize + AllUhdmRulesSize + filteredGlobalRules.size();
 
 static_assert(TotalRuleCount == verihogg_lint::kLintRules.size());
 }  // namespace RuleInfo

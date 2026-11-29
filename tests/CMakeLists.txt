@@ -210,3 +210,30 @@ target_include_directories(checker_checks_test
 
 gtest_discover_tests(cli_test)
 gtest_discover_tests(checker_checks_test)
+
+add_executable(assignment_statements_checks_test assignment_statements_checks_test.cpp)
+target_link_libraries(assignment_statements_checks_test PRIVATE verihoggLintLib gtest gtest_main ${GTEST_LIBRARY})
+target_include_directories(assignment_statements_checks_test PRIVATE ${SURELOG_INCLUDE_DIR} ${GTEST_INCLUDE_DIR})
+target_compile_definitions(assignment_statements_checks_test PRIVATE
+  VERIHOGG_TEST_ASSIGNMENT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/AssignmentStatements"
+)
+gtest_discover_tests(assignment_statements_checks_test)
+
+foreach(cli_case IN ITEMS default_violation selected_violation selected_clean disabled
+    always_ff always_comb always_clean always_disabled
+    self_violation self_clean self_disabled self_default
+    keys_violation keys_clean keys_disabled keys_default keys_multifile
+    keys_list_rules keys_dump_config keys_repeated_include keys_repeated_macro
+    keys_repeated_include_blocks keys_anonymous_first keys_anonymous_second
+    keys_anonymous_both keys_included_decl_first keys_included_decl_second
+    keys_included_decl_clean keys_declaration_order_include keys_timing_include
+    keys_uvm_constant keys_uvm_library_only keys_uvm_user_violation)
+  add_test(NAME AssignmentStatements.CLI.${cli_case}
+    COMMAND ${CMAKE_COMMAND}
+      "-DLINTER_BINARY=$<TARGET_FILE:verihogg-lint>"
+      "-DFIXTURE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/AssignmentStatements"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/assignment_cli/${cli_case}"
+      "-DCLI_CASE=${cli_case}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/assignment_statements_cli_test.cmake"
+  )
+endforeach()

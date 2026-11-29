@@ -71,6 +71,9 @@ auto BuildSetOfAllSelectedRules() -> std::unordered_set<std::string_view> {
   for (auto& rule : RuleInfo::uhdmRules) {
     set.insert(rule.idName);
   }
+  for (const auto& rule : RuleInfo::filteredGlobalRules) {
+    set.insert(rule.idName);
+  }
   return set;
 }
 
@@ -82,9 +85,15 @@ auto BuildSetOfSelectedRules(const std::filesystem::path& configFile)
   if (!checks.IsDefined() || !checks.IsSequence()) {
     return BuildSetOfAllSelectedRules();
   }
+  const auto allRules = BuildSetOfAllSelectedRules();
   for (auto& check : checks) {
     const auto name = check.as<std::string_view>();
-    set.insert(name);
+    if (const auto selectedRule = allRules.find(name);
+        selectedRule != allRules.end()) {
+      // YAML is local to this function. Store views of registered rule names so
+      // they remain valid after the YAML node is destroyed.
+      set.insert(*selectedRule);
+    }
   }
   return set;
 }
@@ -228,6 +237,8 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
   }
 
   auto kRuleSet = BuildSetOfSelectedRules(configFile);
+  std::vector<const SL::FileContent*> sourceFiles;
+  sourceFiles.reserve(design->getAllFileContents().size());
 
   for (auto& [name, fileContent] : design->getAllFileContents()) {
     if (fileContent == nullptr) {
@@ -242,6 +253,7 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
         continue;
       }
     }
+    sourceFiles.push_back(fileContent);
     RunAllRules(fileContent, errors, symbols, kRuleSet);
     RunFixableRulesOnFile(fileContent, errors, symbols, kRuleSet, autofix);
   }
@@ -260,5 +272,10 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
       continue;
     }
     rule.check(uhdmDesign, errors, symbols);
+  }
+  for (const auto& rule : RuleInfo::filteredGlobalRules) {
+    if (rule.check && kRuleSet.contains(rule.idName)) {
+      rule.check(sourceFiles, errors, symbols);
+    }
   }
 }

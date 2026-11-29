@@ -1,0 +1,24 @@
+module continuous_assignments(input wire [1:0] i);
+  localparam int I = 1, H = 7;
+  typedef enum int {FIRST = 0, SECOND = 1} index_t;
+  wire [15:0] q, r;
+  wire a[4], matrix[2][2];
+  int storage[4];
+  wire [1:0] index;
+  logic [3:0] value;
+  typedef struct packed {logic [7:0] x; logic [7:0] y;} pair_t;
+  wire pair_t item;
+  assign value = value;
+  assign q = q;
+  assign q[7:0] = q[7:0];
+  assign q[I +: 4] = q[I +: 4];
+  assign q[H -: 4] = q[H -: 4];
+  assign a[I] = a[I];
+  assign a[FIRST] = a[FIRST];
+  initial storage[i] = storage[i];
+  initial storage[index] = storage[index];
+  assign matrix[0][1] = matrix[0][1];
+  assign item.x = item.x;
+  assign item.x[3:0] = item.x[3:0];
+  assign q = q, r = r;
+endmodule
