@@ -60,24 +60,19 @@ class Declarations {
   auto IsConstantReference(const SL::FileContent* file, SL::NodeId use,
                            const IndexTypeReference& reference) -> bool;
 
-  auto ConstantsAt(const SL::FileContent* file, SL::NodeId use)
-      -> const LocalValues&;
-
   auto Evaluate(const SL::FileContent* file, SL::NodeId node, size_t width)
       -> std::optional<IntegralValue>;
 
  private:
   using Site = std::pair<const SL::FileContent*, SL::NodeId>;
   using Bindings = std::map<std::string_view, SL::NodeId>;
-  // File, lexical scope and reference point identify a visible environment.
-  using LookupPoint =
-      std::tuple<const SL::FileContent*, SL::NodeId, SL::NodeId>;
 
   auto Precedes(const SL::FileContent* file, SL::NodeId declaration,
                 SL::NodeId use) const -> bool;
 
-  auto BindingsAt(const SL::FileContent* file, SL::NodeId scope, SL::NodeId use)
-      -> const Bindings&;
+  auto BindingAt(const SL::FileContent* file, SL::NodeId scope,
+                 std::string_view name, SL::NodeId use)
+      -> std::optional<SL::NodeId>;
 
   // Surelog drops generated enum ranges from both AST and UHDM. A base
   // identifier may also introduce numbered names, so do not inherit them.
@@ -103,8 +98,8 @@ class Declarations {
   auto PackageIsVisible(const SL::FileContent* file, SL::NodeId use,
                         std::string_view name) -> bool;
 
-  auto PackageLookupAt(const SL::FileContent* file, SL::NodeId use)
-      -> PackageLookup;
+  auto ConstantLookupAt(const SL::FileContent* file, SL::NodeId use)
+      -> ConstantLookup;
 
   auto InScope(const SL::FileContent* file, SL::NodeId scope)
       -> const Bindings&;
@@ -112,19 +107,19 @@ class Declarations {
   auto ConstantValue(const SL::FileContent* file, SL::NodeId declaration)
       -> const IntegralValue*;
 
-  auto Values(const SL::FileContent* file, SL::NodeId scope, SL::NodeId use)
-      -> const LocalValues&;
+  auto FindConstant(const SL::FileContent* file, SL::NodeId scope,
+                    SL::NodeId use, std::string_view name)
+      -> const IntegralValue*;
 
   std::span<const SL::FileContent* const> files_;
   std::map<Site, size_t> order_;
   std::map<Site, Bindings> bindings_;
-  std::map<LookupPoint, Bindings> visibleBindings_;
   std::map<Site, IntegralValue> constants_;
   std::set<Site> resolvingConstants_;
-  std::map<LookupPoint, LocalValues> values_;
-  LocalValues empty_;
   std::map<std::string_view, Site> packageSites_;
-  std::set<LookupPoint> resolving_;
+  std::set<std::tuple<const SL::FileContent*, SL::NodeId, SL::NodeId,
+                      std::string_view>>
+      resolvingLookups_;
   std::vector<Site> unitDeclarations_;
   std::vector<Site> unitWildcardImports_;
 };

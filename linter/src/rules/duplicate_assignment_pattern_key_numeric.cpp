@@ -115,11 +115,10 @@ auto IsBitwise(SL::VObjectType operation) -> bool {
 }
 
 auto ParseConstantReference(const SL::FileContent* file, SL::NodeId first,
-                            const LocalValues& values,
-                            const PackageLookup& packages)
+                            const ConstantLookup& lookup)
     -> std::optional<IntegralExpression> {
   using enum SL::VObjectType;
-  const auto* bindings = &values;
+  std::string_view packageName;
   auto name = first;
   if (file->Type(first) == paPackage_scope) {
     const auto package = file->Child(first);
@@ -127,20 +126,17 @@ auto ParseConstantReference(const SL::FileContent* file, SL::NodeId first,
         file->Sibling(package)) {
       return {};
     }
-    bindings = packages ? packages(file->SymName(package)) : nullptr;
-    if (!bindings) {
-      return {};
-    }
+    packageName = file->SymName(package);
     name = file->Sibling(first);
   }
   if (!name || file->Type(name) != slStringConst) {
     return {};
   }
-  const auto found = bindings->find(file->SymName(name));
-  if (found == bindings->end()) {
+  const auto* found = lookup(packageName, file->SymName(name));
+  if (!found) {
     return {};
   }
-  const auto& value = found->second;
+  const auto& value = *found;
   const auto select = file->Sibling(name);
   if (!select) {
     return IntegralExpression{value, slNoType, {}, value.bits.size()};
@@ -157,8 +153,7 @@ auto ParseConstantReference(const SL::FileContent* file, SL::NodeId first,
   if (file->Sibling(expression) || value.multidimensional) {
     return {};
   }
-  const auto subscript =
-      EvaluateIntegral(file, expression, values, 0, packages);
+  const auto subscript = EvaluateIntegral(file, expression, lookup, 0);
   const auto index = subscript ? SmallInteger(*subscript) : std::nullopt;
   if (!index) {
     return {};
@@ -178,7 +173,7 @@ auto ParseConstantReference(const SL::FileContent* file, SL::NodeId first,
 }  // namespace
 
 auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
-                   const LocalValues& values, const PackageLookup& packages)
+                   const ConstantLookup& lookup)
     -> std::optional<IntegralExpression> {
   if (!node) {
     return {};
@@ -203,7 +198,7 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
     return IntegralExpression{std::move(*value), slNoType, {}, width};
   }
   if (type == slStringConst) {
-    return ParseConstantReference(file, node, values, packages);
+    return ParseConstantReference(file, node, lookup);
   }
   switch (type) {
     case paConstant_expression:
@@ -221,18 +216,18 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   }
   const auto second = file->Sibling(first);
   if (!second) {
-    return ParseIntegral(file, first, values, packages);
+    return ParseIntegral(file, first, lookup);
   }
   if (type == paConstant_primary &&
       (file->Type(first) == paPackage_scope ||
        (file->Type(first) == slStringConst &&
         file->Type(second) == paConstant_select))) {
-    return ParseConstantReference(file, first, values, packages);
+    return ParseConstantReference(file, first, lookup);
   }
   const auto third = file->Sibling(second);
   if (!third && (file->Type(first) == paUnary_Minus ||
                  file->Type(first) == paUnary_Plus)) {
-    auto operand = ParseIntegral(file, second, values, packages);
+    auto operand = ParseIntegral(file, second, lookup);
     if (!operand) {
       return {};
     }
@@ -251,8 +246,8 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
       !IsShift(operation) && !IsBitwise(operation)) {
     return {};
   }
-  auto left = ParseIntegral(file, first, values, packages);
-  auto right = ParseIntegral(file, third, values, packages);
+  auto left = ParseIntegral(file, first, lookup);
+  auto right = ParseIntegral(file, third, lookup);
   if (!left || !right) {
     return {};
   }
@@ -489,10 +484,9 @@ auto EvaluateIntegral(const IntegralExpression& expression, size_t contextWidth)
 }
 
 auto EvaluateIntegral(const SL::FileContent* file, SL::NodeId node,
-                      const LocalValues& values, size_t contextWidth,
-                      const PackageLookup& packages)
+                      const ConstantLookup& lookup, size_t contextWidth)
     -> std::optional<IntegralValue> {
-  const auto expression = ParseIntegral(file, node, values, packages);
+  const auto expression = ParseIntegral(file, node, lookup);
   return expression ? EvaluateIntegral(*expression, contextWidth)
                     : std::nullopt;
 }

@@ -77,8 +77,7 @@ auto PortTypeNode(const SL::FileContent* file, SL::NodeId name) -> SL::NodeId {
 }
 
 auto PackedDimensions(const SL::FileContent* file, SL::NodeId modifier,
-                      IntegralTypeInfo result, const LocalValues& values,
-                      const PackageLookup& packages)
+                      IntegralTypeInfo result, const ConstantLookup& lookup)
     -> std::optional<IntegralTypeInfo> {
   using enum SL::VObjectType;
   for (; modifier; modifier = file->Sibling(modifier)) {
@@ -91,8 +90,8 @@ auto PackedDimensions(const SL::FileContent* file, SL::NodeId modifier,
     }
     const auto left = file->Child(range);
     const auto right = left ? file->Sibling(left) : SL::NodeId{};
-    const auto leftValue = EvaluateIntegral(file, left, values, 0, packages);
-    const auto rightValue = EvaluateIntegral(file, right, values, 0, packages);
+    const auto leftValue = EvaluateIntegral(file, left, lookup, 0);
+    const auto rightValue = EvaluateIntegral(file, right, lookup, 0);
     const auto first = leftValue ? SmallInteger(*leftValue) : std::nullopt;
     const auto last = rightValue ? SmallInteger(*rightValue) : std::nullopt;
     if (!first || !last) {
@@ -113,7 +112,7 @@ auto PackedDimensions(const SL::FileContent* file, SL::NodeId modifier,
 }
 
 auto IntegralType(const SL::FileContent* file, SL::NodeId type,
-                  const LocalValues& values, const PackageLookup& packages)
+                  const ConstantLookup& lookup)
     -> std::optional<IntegralTypeInfo> {
   using enum SL::VObjectType;
   if (!type) {
@@ -137,7 +136,7 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
         // A sign-only declaration derives its width from the initializer.
         return IntegralTypeInfo{0, isSigned, 0, false, 1};
       }
-      return PackedDimensions(file, child, {1, isSigned, 0}, values, packages);
+      return PackedDimensions(file, child, {1, isSigned, 0}, lookup);
     }
   }
   if (!type) {
@@ -189,7 +188,7 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
     modifier = file->Sibling(modifier);
   }
   IntegralTypeInfo result{width, isSigned, 0, false, atom ? size_t{1} : 0};
-  return PackedDimensions(file, modifier, result, values, packages);
+  return PackedDimensions(file, modifier, result, lookup);
 }
 
 auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
@@ -527,10 +526,8 @@ auto Declarations::Find(const SL::FileContent* file, SL::NodeId use,
   using enum SL::VObjectType;
   for (auto scope = LexicalScope(file, use); scope;
        scope = LexicalScope(file, scope)) {
-    const auto& declarations = BindingsAt(file, scope, use);
-    if (const auto entry = declarations.find(name);
-        entry != declarations.end()) {
-      return entry->second;
+    if (const auto declaration = BindingAt(file, scope, name, use)) {
+      return *declaration;
     }
     if (HasImport(file, scope, use, name) ||
         EnumMayHide(file, scope, name, use)) {
@@ -566,8 +563,7 @@ auto Declarations::ResolveArrayType(const SL::FileContent* file,
                       file->Type(node) == paInteger_type)) {
         node = file->Child(node);
       }
-      result.integral = IntegralType(file, node, ConstantsAt(file, node),
-                                     PackageLookupAt(file, node));
+      result.integral = IntegralType(file, node, ConstantLookupAt(file, node));
       return result;
     }
     SL::NodeId declaration;
@@ -649,23 +645,13 @@ auto Declarations::IsConstantReference(const SL::FileContent* file,
                                        SL::NodeId use,
                                        const IndexTypeReference& reference)
     -> bool {
-  if (reference.package.empty()) {
-    return ConstantsAt(file, use).contains(reference.name);
-  }
-  const auto* values = PackageLookupAt(file, use)(reference.package);
-  return values && values->contains(reference.name);
-}
-
-auto Declarations::ConstantsAt(const SL::FileContent* file, SL::NodeId use)
-    -> const LocalValues& {
-  const auto scope = LexicalScope(file, use);
-  return scope ? Values(file, scope, use) : empty_;
+  return ConstantLookupAt(file, use)(reference.package, reference.name) !=
+         nullptr;
 }
 
 auto Declarations::Evaluate(const SL::FileContent* file, SL::NodeId node,
                             size_t width) -> std::optional<IntegralValue> {
-  return EvaluateIntegral(file, node, ConstantsAt(file, node), width,
-                          PackageLookupAt(file, node));
+  return EvaluateIntegral(file, node, ConstantLookupAt(file, node), width);
 }
 
 // This ordered relation compares two AST nodes in the same file.
@@ -681,26 +667,23 @@ auto Declarations::Precedes(const SL::FileContent* file, SL::NodeId declaration,
          declared->second < used->second;
 }
 
-auto Declarations::BindingsAt(const SL::FileContent* file, SL::NodeId scope,
-                              SL::NodeId use) -> const Bindings& {
-  const auto& all = InScope(file, scope);
-  if (!use) {
-    return all;
+auto Declarations::BindingAt(const SL::FileContent* file, SL::NodeId scope,
+                             std::string_view name, SL::NodeId use)
+    -> std::optional<SL::NodeId> {
+  const auto& bindings = InScope(file, scope);
+  const auto entry = bindings.find(name);
+  if (entry == bindings.end()) {
+    return {};
   }
-  auto [entry, inserted] =
-      visibleBindings_.try_emplace(LookupPoint{file, scope, use});
-  if (inserted) {
-    for (const auto& [name, declaration] : all) {
-      const auto identifier = declaration && file->Type(declaration) !=
-                                                 SL::VObjectType::slStringConst
-                                  ? DeclarationName(file, declaration)
-                                  : declaration;
-      if (!declaration || Precedes(file, identifier, use)) {
-        entry->second.emplace(name, declaration);
-      }
-    }
-  }
-  return entry->second;
+  const auto declaration = entry->second;
+  const auto identifier =
+      declaration && file->Type(declaration) != SL::VObjectType::slStringConst
+          ? DeclarationName(file, declaration)
+          : declaration;
+  // An ambiguous binding still hides outer declarations.
+  return !declaration || Precedes(file, identifier, use)
+             ? std::optional{declaration}
+             : std::nullopt;
 }
 
 auto Declarations::EnumMayHide(const SL::FileContent* file, SL::NodeId scope,
@@ -789,16 +772,14 @@ auto Declarations::ImportedValue(const SL::FileContent* file, SL::NodeId scope,
   if (!site.first) {
     return nullptr;
   }
-  const auto& values = Values(site.first, site.second, {});
-  const auto value = values.find(name);
-  return value == values.end() ? nullptr : &value->second;
+  return FindConstant(site.first, site.second, {}, name);
 }
 
 auto Declarations::ImportedType(const SL::FileContent* file, SL::NodeId use,
                                 std::string_view name) -> Site {
   for (auto scope = LexicalScope(file, use); scope;
        scope = LexicalScope(file, scope)) {
-    if (BindingsAt(file, scope, use).contains(name) ||
+    if (BindingAt(file, scope, name, use).has_value() ||
         EnumMayHide(file, scope, name, use)) {
       return {};
     }
@@ -835,10 +816,9 @@ auto Declarations::PackageIsVisible(const SL::FileContent* file, SL::NodeId use,
        scope = LexicalScope(file, scope)) {
     // The grammar can use class qualification for a package reference.
     // A visible declaration or import can change what the prefix denotes.
-    const auto& declarations = BindingsAt(file, scope, use);
-    if (const auto entry = declarations.find(name);
-        entry != declarations.end() &&
-        (!entry->second || IsTypeDeclaration(file, entry->second))) {
+    if (const auto declaration = BindingAt(file, scope, name, use);
+        declaration &&
+        (!*declaration || IsTypeDeclaration(file, *declaration))) {
       return false;
     }
     for (const auto import :
@@ -871,15 +851,19 @@ auto Declarations::PackageIsVisible(const SL::FileContent* file, SL::NodeId use,
   return false;
 }
 
-auto Declarations::PackageLookupAt(const SL::FileContent* file, SL::NodeId use)
-    -> PackageLookup {
-  return [this, file, use](std::string_view name) -> const LocalValues* {
-    const auto entry = packageSites_.find(name);
+auto Declarations::ConstantLookupAt(const SL::FileContent* file, SL::NodeId use)
+    -> ConstantLookup {
+  return [this, file, use](std::string_view package,
+                           std::string_view name) -> const IntegralValue* {
+    if (package.empty()) {
+      return FindConstant(file, LexicalScope(file, use), use, name);
+    }
+    const auto entry = packageSites_.find(package);
     if (entry == packageSites_.end() || !entry->second.first ||
-        !PackageIsVisible(file, use, name)) {
+        !PackageIsVisible(file, use, package)) {
       return nullptr;
     }
-    return &Values(entry->second.first, entry->second.second, {});
+    return FindConstant(entry->second.first, entry->second.second, {}, name);
   };
 }
 
@@ -976,8 +960,7 @@ auto Declarations::ConstantValue(const SL::FileContent* file,
     // Dependencies are resolved at this declaration's initializer, never
     // against the environment of a later reference to the constant.
     const auto initializer =
-        ParseIntegral(file, expression, ConstantsAt(file, expression),
-                      PackageLookupAt(file, expression));
+        ParseIntegral(file, expression, ConstantLookupAt(file, expression));
     if (initializer) {
       auto width = type ? type->width : 0;
       // An unsized initializer gives an implicit parameter at least 32 bits
@@ -1006,58 +989,29 @@ auto Declarations::ConstantValue(const SL::FileContent* file,
   return &constants_.emplace(site, std::move(*value)).first->second;
 }
 
-auto Declarations::Values(const SL::FileContent* file, SL::NodeId scope,
-                          SL::NodeId use) -> const LocalValues& {
-  using enum SL::VObjectType;
-  // Each expression has its own visible environment. Only proven constant
-  // values are shared, keyed by declaration identity rather than spelling.
-  const LookupPoint site{file, scope, use};
-  auto& values = values_[site];
-  if (!resolving_.insert(site).second) {
-    return values;
+auto Declarations::FindConstant(const SL::FileContent* file, SL::NodeId scope,
+                                SL::NodeId use, std::string_view name)
+    -> const IntegralValue* {
+  const auto lookup = std::tuple{file, scope, use, name};
+  if (!resolvingLookups_.insert(lookup).second) {
+    return nullptr;
   }
-  const auto& bindings = BindingsAt(file, scope, use);
-  const auto parent = LexicalScope(file, scope);
-  if (parent) {
-    for (const auto& [name, value] : Values(file, parent, use)) {
-      if (!bindings.contains(name) && !HasImport(file, scope, use, name) &&
-          !EnumMayHide(file, scope, name, use)) {
-        values.try_emplace(name, value);
-      }
+  const IntegralValue* value = nullptr;
+  for (; scope; scope = LexicalScope(file, scope)) {
+    if (const auto declaration = BindingAt(file, scope, name, use)) {
+      value = ConstantValue(file, *declaration);
+      break;
+    }
+    if (HasImport(file, scope, use, name)) {
+      value = ImportedValue(file, scope, use, name);
+      break;
+    }
+    if (EnumMayHide(file, scope, name, use)) {
+      break;
     }
   }
-  std::set<std::string_view> importedNames;
-  for (const auto import : file->sl_collect_all(scope, paPackage_import_item)) {
-    if (LexicalScope(file, import) != scope || !Precedes(file, import, use)) {
-      continue;
-    }
-    if (const auto name = ImportedName(file, import)) {
-      importedNames.insert(*name);
-    } else {
-      const auto package = file->Child(import);
-      const auto entry = packageSites_.find(file->SymName(package));
-      if (entry != packageSites_.end() && entry->second.first) {
-        for (const auto& [name, declaration] :
-             InScope(entry->second.first, entry->second.second)) {
-          importedNames.insert(name);
-        }
-      }
-    }
-  }
-  for (const auto name : importedNames) {
-    if (!bindings.contains(name)) {
-      if (const auto* value = ImportedValue(file, scope, use, name)) {
-        values.try_emplace(name, *value);
-      }
-    }
-  }
-  for (const auto& [name, declaration] : bindings) {
-    if (const auto* value = ConstantValue(file, declaration)) {
-      values.try_emplace(name, *value);
-    }
-  }
-  resolving_.erase(site);
-  return values;
+  resolvingLookups_.erase(lookup);
+  return value;
 }
 
 namespace {

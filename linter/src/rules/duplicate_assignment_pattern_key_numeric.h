@@ -5,7 +5,6 @@
 
 #include <cstddef>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -33,8 +32,9 @@ struct IntegralValue {
 constexpr size_t kMaximumWidth = 65536;
 constexpr size_t kMinimumUnsizedWidth = 32;
 
-using LocalValues = std::map<std::string_view, IntegralValue>;
-using PackageLookup = std::function<const LocalValues*(std::string_view)>;
+// Returned values belong to the declaration cache, not the lookup callback.
+using ConstantLookup = std::function<const IntegralValue*(
+    std::string_view package, std::string_view name)>;
 
 struct IntegralExpression {
   IntegralValue value;
@@ -45,15 +45,14 @@ struct IntegralExpression {
 };
 
 auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
-                   const LocalValues& values, const PackageLookup& packages)
+                   const ConstantLookup& lookup)
     -> std::optional<IntegralExpression>;
 
 auto EvaluateIntegral(const IntegralExpression& expression, size_t contextWidth)
     -> std::optional<IntegralValue>;
 
 auto EvaluateIntegral(const SL::FileContent* file, SL::NodeId node,
-                      const LocalValues& values, size_t contextWidth = 0,
-                      const PackageLookup& packages = {})
+                      const ConstantLookup& lookup, size_t contextWidth = 0)
     -> std::optional<IntegralValue>;
 
 auto SmallInteger(const IntegralValue& value) -> std::optional<int>;
