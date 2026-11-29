@@ -9,6 +9,7 @@
 #include <uhdm/operation.h>
 #include <uhdm/ref_obj.h>
 
+#include <compare>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -17,7 +18,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -43,11 +43,24 @@ void AppendKeySignature(const SL::FileContent* fileContent, SL::NodeId node,
 }
 
 // Both parent walks collect named blocks from the innermost out.
-using BlockIdentity =
-    std::tuple<std::string_view, std::filesystem::path, unsigned, unsigned>;
+struct BlockIdentity {
+  std::string_view name;
+  std::filesystem::path sourcePath;
+  unsigned line;
+  unsigned column;
+
+  auto operator<=>(const BlockIdentity&) const = default;
+};
 using BlockChain = std::vector<BlockIdentity>;
-using ScopedLocation = std::tuple<std::string, BlockChain,
-                                  std::filesystem::path, unsigned, unsigned>;
+struct ScopedLocation {
+  std::string moduleDefinition;
+  BlockChain blocks;
+  std::filesystem::path sourcePath;
+  unsigned line;
+  unsigned column;
+
+  auto operator<=>(const ScopedLocation&) const = default;
+};
 
 auto SourcePath(std::string_view path) -> std::filesystem::path {
   std::error_code error;

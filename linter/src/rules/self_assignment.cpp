@@ -4,7 +4,6 @@
 #include <Surelog/SourceCompile/VObjectTypes.h>
 
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 #include "main/lint_rules.h"
@@ -13,8 +12,14 @@
 namespace SL = SURELOG;
 
 namespace {
-using ReferencePath =
-    std::vector<std::tuple<SL::VObjectType, std::string_view, SL::NodeId>>;
+struct ReferenceComponent {
+  SL::VObjectType type;
+  std::string_view spelling;
+  SL::NodeId declaration;
+
+  auto operator==(const ReferenceComponent&) const -> bool = default;
+};
+using ReferencePath = std::vector<ReferenceComponent>;
 
 // Walk lexical scopes whose simple value declarations can be identified in AST.
 // Class member/inheritance lookup remains outside this structural check.

@@ -756,9 +756,6 @@ auto Declarations::ImportedScope(const SL::FileContent* file, SL::NodeId scope,
     }
     found = site->second;
   }
-  if (!found.first) {
-    return {};
-  }
   return found;
 }
 

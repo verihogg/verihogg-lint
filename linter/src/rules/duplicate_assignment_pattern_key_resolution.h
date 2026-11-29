@@ -70,6 +70,10 @@ class Declarations {
   auto Precedes(const SL::FileContent* file, SL::NodeId declaration,
                 SL::NodeId use) const -> bool;
 
+  // nullopt: no declaration is visible at this reference point.
+  // A valid NodeId: the visible declaration.
+  // An invalid NodeId inside an engaged optional: an ambiguous binding that
+  // still hides outer declarations. Test the optional before the NodeId.
   auto BindingAt(const SL::FileContent* file, SL::NodeId scope,
                  std::string_view name, SL::NodeId use)
       -> std::optional<SL::NodeId>;
