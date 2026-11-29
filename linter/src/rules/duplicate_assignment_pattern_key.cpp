@@ -100,8 +100,8 @@ auto FindLvalueDeclaration(const SL::FileContent* file, SL::NodeId assignment,
              : PatternTarget{};
 }
 
-auto FindArrayDeclaration(const SL::FileContent* file, SL::NodeId pattern,
-                          Declarations& declarations) -> PatternTarget {
+auto FindPatternTarget(const SL::FileContent* file, SL::NodeId pattern,
+                       Declarations& declarations) -> PatternTarget {
   using enum SL::VObjectType;
   size_t nested = 0;
   SL::NodeId previous;
@@ -172,7 +172,7 @@ auto EvaluatedKey(const SL::FileContent* file, SL::NodeId key,
 void CheckPattern(const SL::FileContent* file, SL::NodeId pattern,
                   Declarations& declarations, SL::ErrorContainer* errors,
                   SL::SymbolTable* symbols) {
-  const auto target = FindArrayDeclaration(file, pattern, declarations);
+  const auto target = FindPatternTarget(file, pattern, declarations);
   const auto index = ArrayIndex(file, target, declarations);
   std::set<KeySignature> seenKeys;
   // Only direct keys belong here; each nested pattern is checked separately.
