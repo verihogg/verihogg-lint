@@ -140,16 +140,17 @@ struct UhdmRule {
       check;
 };
 
-struct HybridRule {
+// Runs once on the filtered source set. That set also bounds declaration
+// lookup.
+struct FilteredGlobalRule {
   std::string_view idName;
   std::string_view description;
   std::function<void(std::span<const SURELOG::FileContent* const>,
-                     const vpiHandle&, SURELOG::ErrorContainer*,
-                     SURELOG::SymbolTable*)>
+                     SURELOG::ErrorContainer*, SURELOG::SymbolTable*)>
       check;
 };
 
-const auto hybridRules = std::to_array<HybridRule>({
+const auto filteredGlobalRules = std::to_array<FilteredGlobalRule>({
     {.idName = "DUPLICATE_ASSIGNMENT_PATTERN_KEY",
      .description = "No duplicate structure/array assignment pattern keys",
      .check = CheckDuplicateAssignmentPatternKey},
@@ -448,7 +449,7 @@ constexpr size_t AllUhdmRulesSize = uhdmRules.size();
 
 constexpr size_t TotalRuleCount =
     AllRulesSize + AllFixableRulesSize + AllGlobalRulesSize +
-    AllFixableGlobalRulesSize + AllUhdmRulesSize + hybridRules.size();
+    AllFixableGlobalRulesSize + AllUhdmRulesSize + filteredGlobalRules.size();
 
 static_assert(TotalRuleCount == verihogg_lint::kLintRules.size());
 }  // namespace RuleInfo

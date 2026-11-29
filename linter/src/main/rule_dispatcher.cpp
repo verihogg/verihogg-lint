@@ -71,7 +71,7 @@ auto BuildSetOfAllSelectedRules() -> std::unordered_set<std::string_view> {
   for (auto& rule : RuleInfo::uhdmRules) {
     set.insert(rule.idName);
   }
-  for (const auto& rule : RuleInfo::hybridRules) {
+  for (const auto& rule : RuleInfo::filteredGlobalRules) {
     set.insert(rule.idName);
   }
   return set;
@@ -273,9 +273,9 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
     }
     rule.check(uhdmDesign, errors, symbols);
   }
-  for (const auto& rule : RuleInfo::hybridRules) {
+  for (const auto& rule : RuleInfo::filteredGlobalRules) {
     if (rule.check && kRuleSet.contains(rule.idName)) {
-      rule.check(sourceFiles, uhdmDesign, errors, symbols);
+      rule.check(sourceFiles, errors, symbols);
     }
   }
 }

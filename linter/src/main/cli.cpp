@@ -149,7 +149,7 @@ void DumpConfig() {
   for (auto& rule : RuleInfo::globalRules) {
     std::cout << "  - " << rule.idName << "\n";
   }
-  for (const auto& rule : RuleInfo::hybridRules) {
+  for (const auto& rule : RuleInfo::filteredGlobalRules) {
     std::cout << "  - " << rule.idName << "\n";
   }
 }
@@ -250,7 +250,7 @@ void PrintRules() {
               << "      " << rule.description << "\n";
   }
 
-  for (const auto& rule : RuleInfo::hybridRules) {
+  for (const auto& rule : RuleInfo::filteredGlobalRules) {
     std::cout << "\n  " << rule.idName << "\n"
               << "      " << rule.description << "\n";
   }

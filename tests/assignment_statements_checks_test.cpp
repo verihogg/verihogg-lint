@@ -140,8 +140,7 @@ TEST_P(AssignmentStatementsTest, ReportsEachViolationAtItsLocation) {
     for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
       sourceFiles.push_back(fileContent);
     }
-    CheckDuplicateAssignmentPatternKey(
-        sourceFiles, SL::get_uhdm_design(compiler.get()), &errors, &symbols);
+    CheckDuplicateAssignmentPatternKey(sourceFiles, &errors, &symbols);
   } else {
     for (const auto& [fileId, fileContent] : design->getAllFileContents()) {
       testCase.check(fileContent, &errors, &symbols);

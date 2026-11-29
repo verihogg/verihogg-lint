@@ -1,7 +1,9 @@
 # LN0813: scope and remaining limits
 
-LN0813 obtains key locations from the Surelog AST and uses UHDM links to find
-assignment targets. It compares immediate keys independently in each pattern.
+LN0813 obtains key locations and assignment targets from the Surelog AST.
+It runs once on the filtered source-file set supplied by the dispatcher;
+that same set is used for declaration lookup. It does not traverse UHDM.
+It compares immediate keys independently in each pattern.
 Ordinary and explicitly typed patterns share the same checking path. Procedural
 and continuous assignments resolve plain target identifiers and supported array
 element selections. ANSI and non-ANSI module ports use the same type/index
@@ -27,9 +29,10 @@ references in parameter/port headers and in constant/type declarations. A later
 declaration or import cannot change an earlier dependency. Proven constant
 values are cached by declaration identity, and each initializer is evaluated
 with the names visible at that initializer. Includes and macros retain their
-logical occurrence order without comparing physical line numbers. UHDM target
-links are checked against lexical lookup at the pattern before their types are
-used; a late shadowing variable cannot replace an earlier visible target.
+logical occurrence order without comparing physical line numbers. Assignment
+targets are resolved by lexical lookup at the lvalue, so a late shadowing
+variable cannot replace an earlier visible target. Intra-assignment delays,
+event controls and repeat event controls retain the same target lookup.
 
 Explicit imports take precedence over wildcard candidates already visible in
 their lexical scope, regardless of the order of those imports or comma-separated
@@ -53,7 +56,7 @@ Remaining limitations:
   general slices and other unsupported expressions use structural comparison.
 - Unknown bits are not fully modelled, including conversion to two-state index
   types. Equivalent string escape spellings are not canonicalized.
-- Generated enum ranges are omitted by this Surelog AST/UHDM. Potentially
+- Generated enum ranges are omitted by this Surelog AST. Potentially
   shadowed numbered names are conservatively left unresolved.
 - Different type-key aliases are not equated solely because their underlying
   types match. This style policy requires a separate specification.
