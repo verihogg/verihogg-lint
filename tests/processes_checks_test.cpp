@@ -52,7 +52,7 @@ auto getFileContentFromPath(const fs::path& path, SL::ErrorContainer* errors,
     return vec.at(0).second;
   } catch (const std::exception& e) {
     std::cerr << "Compiler error: " << e.what() << '\n';
-    return nullptr;
+    throw;
   }
 }
 
