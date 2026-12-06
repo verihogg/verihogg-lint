@@ -31,6 +31,13 @@ endclass
 module tb_correct;
     clk_if dut_if();
     my_driver drv;
+    
+    initial forever #5 dut_if.clk = ~dut_if.clk;
+
+    initial begin
+        #20 dut_if.rst_n  = 1;
+        #30 dut_if.enable = 1;
+    end
 
     initial begin
         dut_if.clk    = 0;
@@ -40,14 +47,9 @@ module tb_correct;
         drv     = new();
         drv.vif = dut_if;
 
-        fork
-            forever #5 dut_if.clk = ~dut_if.clk;
-            begin
-                #20 dut_if.rst_n  = 1;
-                #30 dut_if.enable = 1;
-            end
+        fork : tb_fork
             drv.run();
-        join_any
+        join_any : tb_fork
         #100 $finish;
     end
 endmodule

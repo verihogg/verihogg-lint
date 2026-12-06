@@ -209,3 +209,18 @@
    
 - `ILLEGAL_CHECKER_INSTANCE`
    Instance # of checker # not allowed in procedural code of checker
+   
+- `ALWAYS_EVENT_CONTROL`
+   Always block without event control is not allowed
+   
+- `NAMED_FORK`
+   Fork block must have a name
+   
+- `FORK_VARIABLE_ACCESS`
+   Using %s in a fork is not allowed
+   
+- `FORK_DISABLE`
+   Using disable statement with fork block name '%s' is not allowed
+   
+- `DISABLE_FORK`
+   Do not use 'disable fork
