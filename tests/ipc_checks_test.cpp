@@ -17,6 +17,7 @@
 
 #include "main/lint_rules.h"
 #include "rules/semaphore_extend.h"
+#include "rules/wait_order_forbidden.h"
 #include "utils/init.h"
 
 namespace fs = std::filesystem;
@@ -108,6 +109,17 @@ TEST(SemaphoreExtendTest, NoError) {
 TEST(SemaphoreExtendTest, RaiseError) {
   expectErrorIPC(basePathIPC() / "SemaphoreExtend" / "RaiseError",
                  verihogg_lint::LINT_SEMAPHORE_EXTEND, CheckSemaphoreExtend);
+}
+
+TEST(WaitOrderForbiddenTest, NoError) {
+  expectNoErrorsIPC(basePathIPC() / "WaitOrderForbidden" / "NoError",
+                    CheckWaitOrderForbidden);
+}
+
+TEST(WaitOrderForbiddenTest, RaiseError) {
+  expectErrorIPC(basePathIPC() / "WaitOrderForbidden" / "RaiseError",
+                 verihogg_lint::LINT_WAIT_ORDER_FORBIDDEN,
+                 CheckWaitOrderForbidden);
 }
 
 auto main(int argc, char** argv) -> int {

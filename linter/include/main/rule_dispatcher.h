@@ -91,6 +91,7 @@
 #include "rules/undeclared_configuration.h"
 #include "rules/undeclared_design.h"
 #include "rules/void_cast_of_void_function.h"
+#include "rules/wait_order_forbidden.h"
 #include "rules/wildcard_equality_operator.h"
 #include "rules/wildcard_inequality_operator.h"
 constexpr const char* DefaultConfigFileName = ".verihogg-lint";
@@ -262,6 +263,9 @@ const auto allRules = std::to_array<Rule>({
     {.idName = "SEMAPHORE_EXTEND",
      .description = "Do not extend the semaphore class",
      .check = CheckSemaphoreExtend},
+    {.idName = "WAIT_ORDER_FORBIDDEN",
+     .description = "The wait_order() method is not allowed",
+     .check = CheckWaitOrderForbidden},
 });
 
 constexpr size_t AllRulesSize = allRules.size();

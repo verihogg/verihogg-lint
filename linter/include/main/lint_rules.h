@@ -90,6 +90,7 @@ enum LintIdEnum : uint16_t {
   LINT_ILLEGAL_CHECKER_INSTANCE,
   LINT_CLOCKING_BLOCK_NAMED,
   LINT_SEMAPHORE_EXTEND,
+  LINT_WAIT_ORDER_FORBIDDEN,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -318,6 +319,8 @@ inline constexpr std::array kLintRules = {
                  .text = "Clocking block must be named"},
     LintRuleInfo{.type = LINT_SEMAPHORE_EXTEND,
                  .text = "Do not extend the semaphore class"},
+    LintRuleInfo{.type = LINT_WAIT_ORDER_FORBIDDEN,
+                 .text = "wait_order() is not allowed"},
 };
 
 inline void RegisterLintRules() {
