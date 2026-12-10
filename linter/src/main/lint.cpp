@@ -14,8 +14,14 @@
 #include <gsl/span>
 #include <iostream>
 #include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
+#include "config/lint_config.h"
 #include "fix/replacement.h"
 #include "fix/source_manager.h"
 #include "fix/suggestion_printer.h"
@@ -29,6 +35,7 @@
 namespace SL = SURELOG;
 
 auto main(int argc, const char** argv) -> int {
+  const auto kOriginalCwd = std::filesystem::current_path();
   assert(argc >= 0);
   const auto args = gsl::span{argv, static_cast<size_t>(argc)};
   const cli::Options kOpts = cli::ParseArgs(args);
@@ -43,7 +50,6 @@ auto main(int argc, const char** argv) -> int {
     cli::DumpConfig();
     return 0;
   }
-
   if (kOpts.show_version) {
     cli::PrintVersion();
     return 0;
@@ -56,7 +62,6 @@ auto main(int argc, const char** argv) -> int {
     cli::PrintRules();
     return 0;
   }
-
   if (kOpts.show_uvm_version) {
     cli::PrintUvmVersion();
     return 0;
@@ -69,6 +74,69 @@ auto main(int argc, const char** argv) -> int {
 
   SL::ErrorDefinition::init();
   verihogg_lint::RegisterLintRules();
+
+  std::unordered_set<int> info_types;
+  std::unordered_set<int> warning_types;
+
+  try {
+    std::optional<std::filesystem::path> explicit_cfg;
+    if (!kOpts.config_file.empty()) {
+      explicit_cfg = kOpts.config_file;
+    }
+
+    lint::config::LintConfigResolver resolver(explicit_cfg);
+    const auto cfg = resolver.resolveForStdin();
+
+    static const auto kNameToId = [] {
+      std::unordered_map<std::string_view, int> m;
+      for (const auto& r : verihogg_lint::kLintRules) {
+        m[r.idName] = static_cast<int>(r.type);
+      }
+      return m;
+    }();
+
+    if (cfg.defaults.severity.has_value()) {
+      auto def_sev = *cfg.defaults.severity;
+      for (const auto& r : verihogg_lint::kLintRules) {
+        int num = static_cast<int>(r.type);
+        if (def_sev == lint::config::Severity::kInfo) {
+          info_types.insert(num);
+        } else if (def_sev == lint::config::Severity::kWarning) {
+          warning_types.insert(num);
+        }
+      }
+    }
+
+    for (const auto& [name, cc] : cfg.checks) {
+      if (!cc.severity) {
+        continue;
+      }
+      int num = -1;
+      if (auto it = kNameToId.find(name); it != kNameToId.end()) {
+        num = it->second;
+      } else if (name.starts_with("LN") && name.size() > 2) {
+        try {
+          num = std::stoi(name.substr(2));
+        } catch (const std::exception& e) {
+          std::cerr << "Invalid LN format: " << name << " (" << e.what()
+                    << ")\n";
+        }
+      }
+
+      if (num >= 0) {
+        info_types.erase(num);
+        warning_types.erase(num);
+
+        if (*cc.severity == lint::config::Severity::kInfo) {
+          info_types.insert(num);
+        } else if (*cc.severity == lint::config::Severity::kWarning) {
+          warning_types.insert(num);
+        }
+      }
+    }
+  } catch (const std::exception& e) {
+    std::cerr << "Error loading config: " << e.what() << "\n";
+  }
 
   InitCommandLineParser(clp.get());
 
@@ -165,9 +233,30 @@ auto main(int argc, const char** argv) -> int {
     return 1;
   }
 
-  if (theDesign == nullptr && uhdmDesign == nullptr) {
-    std::cerr << "No design created" << '\n';
+  if (theDesign == nullptr || uhdmDesign == nullptr) {
+    std::cerr << "No design created\n";
     return 1;
+  }
+
+  {
+    uint32_t non_uvm_errors = 0;
+    for (const auto& err : errors->getErrors()) {
+      if (uvm_dir.has_value() && !err.getLocations().empty()) {
+        const std::string_view path = SL::FileSystem::getInstance()->toPath(
+            err.getLocations().front().m_fileId);
+        if (uvm::IsUvmFile(path, *uvm_dir)) {
+          continue;
+        }
+      }
+      non_uvm_errors++;
+    }
+
+    if (non_uvm_errors > 0) {
+      errors->printMessages(clp->muteStdout());
+      std::cerr << "Compilation failed with " << non_uvm_errors
+                << " error(s)\n";
+      return 1;
+    }
   }
 
   const bool kNeedCollector =
@@ -197,7 +286,7 @@ auto main(int argc, const char** argv) -> int {
   AutofixContext* autofix_ptr = kNeedCollector ? &autofix_ctx : nullptr;
 
   RunAllRulesOnDesign(theDesign, uhdmDesign, errors.get(), symbolTable.get(),
-                      kOpts.config_file, autofix_ptr, uvm_dir);
+                      kOpts.config_file, autofix_ptr, uvm_dir, kOriginalCwd);
 
   auto printErrors = std::make_unique<SL::ErrorContainer>(symbolTable.get());
   printErrors->registerCmdLine(clp.get());
@@ -208,14 +297,68 @@ auto main(int argc, const char** argv) -> int {
           err.getLocations().front().m_fileId);
       fromUvm = uvm::IsUvmFile(path, *uvm_dir);
     }
-    if (!fromUvm) {
-      printErrors->addError(err, false);
+    if (fromUvm) {
+      continue;
     }
+    printErrors->addError(err, false);
   }
 
-  printErrors->printMessages(clp->muteStdout());
+  std::stringstream captured_out;
+  auto* old_out = std::cout.rdbuf(captured_out.rdbuf());
+  auto* old_err = std::cerr.rdbuf(captured_out.rdbuf());
+  printErrors->printMessages(false);
+  std::cout.rdbuf(old_out);
+  std::cerr.rdbuf(old_err);
 
-  const uint32_t kErrorCount = printErrors->getErrors().size();
+  uint32_t kErrorCount = 0;
+  std::string line;
+  std::istringstream iss(captured_out.str());
+  const bool mute = clp->muteStdout();
+
+  while (std::getline(iss, line)) {
+    if (line.empty()) {
+      continue;
+    }
+
+    bool is_err = line.find("[ERR:") != std::string::npos ||
+                  line.find("[ERROR") != std::string::npos ||
+                  line.find("[FATAL") != std::string::npos;
+    bool is_warn = line.find("[WARN") != std::string::npos;
+
+    if (is_err || is_warn) {
+      int type_num = -1;
+      auto start = line.find("LN");
+      if (start != std::string::npos) {
+        auto end = line.find(']', start);
+        if (end != std::string::npos) {
+          try {
+            type_num = std::stoi(line.substr(start + 2, end - start - 2));
+          } catch (const std::exception&) {
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            (void)0;
+          }
+        }
+      }
+
+      if (is_err) {
+        if (type_num >= 0) {
+          if (info_types.contains(type_num)) {
+            line.replace(1, 3, "INFO");
+          } else if (warning_types.contains(type_num)) {
+            line.replace(1, 3, "WARN");
+          } else {
+            kErrorCount++;
+          }
+        } else {
+          kErrorCount++;
+        }
+      }
+    }
+
+    if (!mute) {
+      std::cout << line << "\n";
+    }
+  }
 
   if (kErrorCount == 0) {
     std::cout << "Lint completed successfully. No issues found.\n";
@@ -224,8 +367,7 @@ auto main(int argc, const char** argv) -> int {
   }
 
   if (kOpts.show_suggestions && collector && collector->hasFixable()) {
-    SuggestionPrinter::print(collector->all(), source_mgr.get(),
-                             /*show_diff=*/true);
+    SuggestionPrinter::print(collector->all(), source_mgr.get(), true);
   }
 
   if (kOpts.fix_dry_run && file_repls && !file_repls->empty()) {

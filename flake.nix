@@ -55,6 +55,7 @@
               [
                 surelog
                 yaml-cpp
+                valijson  
               ]
               ++ surelog.buildInputs;
 

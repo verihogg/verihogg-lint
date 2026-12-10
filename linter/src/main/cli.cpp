@@ -23,9 +23,6 @@ auto ParseArgs(const gsl::span<const char*> args) -> Options {
   opts.surelog_args.push_back(args[0]);
   opts.surelog_args.push_back("-nobuiltin");
 
-  const std::filesystem::path configFileName = DefaultConfigFileName;
-  opts.config_file = std::filesystem::current_path() / configFileName;
-
   for (const auto arg : args.subspan(1)) {
     if (std::strcmp(arg, "--dump-config") == 0) {
       opts.dump_config = true;
