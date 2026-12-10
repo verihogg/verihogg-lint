@@ -209,3 +209,12 @@
    
 - `ILLEGAL_CHECKER_INSTANCE`
    Instance # of checker # not allowed in procedural code of checker
+   
+- `LINT_CLOCKING_BLOCK_NAMED`
+   Clocking block must be named
+   
+- `LINT_SEMAPHORE_EXTEND`
+   Do not extend the semaphore class
+   
+- `LINT_WAIT_ORDER_FORBIDDEN`
+   Wait_order() is not allowed
