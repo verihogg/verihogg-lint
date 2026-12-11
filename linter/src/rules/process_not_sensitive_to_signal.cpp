@@ -41,15 +41,16 @@ void CollectStringConsts(const SL::FileContent* fc, SL::NodeId node,
   }
 }
 
-bool IsInside(const SL::FileContent* fc, SL::NodeId node, SL::NodeId ancestor) {
+SL::NodeId FindEnclosingEventControl(const SL::FileContent* fc,
+                                     SL::NodeId node) {
   auto p = fc->Parent(node);
   while (p != SL::InvalidNodeId) {
-    if (p == ancestor) {
-      return true;
+    if (fc->Type(p) == SL::VObjectType::paEvent_control) {
+      return p;
     }
     p = fc->Parent(p);
   }
-  return false;
+  return SL::InvalidNodeId;
 }
 
 SL::NodeId FindEventControl(const SL::FileContent* fc, SL::NodeId node) {
@@ -68,10 +69,9 @@ SL::NodeId FindEventControl(const SL::FileContent* fc, SL::NodeId node) {
   return SL::InvalidNodeId;
 }
 
-bool IsEdgeSignal(const SL::FileContent* fc, SL::NodeId sigNode,
-                  SL::NodeId eventCtrl) {
+bool IsEdgeSignal(const SL::FileContent* fc, SL::NodeId sigNode) {
   auto p = sigNode;
-  while (p != SL::InvalidNodeId && p != eventCtrl) {
+  while (p != SL::InvalidNodeId) {
     if (IsEdgeKeyword(fc->Type(p))) {
       return true;
     }
@@ -79,6 +79,9 @@ bool IsEdgeSignal(const SL::FileContent* fc, SL::NodeId sigNode,
       if (IsEdgeKeyword(fc->Type(c))) {
         return true;
       }
+    }
+    if (fc->Type(p) == SL::VObjectType::paEvent_control) {
+      return false;
     }
     p = fc->Parent(p);
   }
@@ -113,7 +116,7 @@ void CheckProcessNotSensitiveToSignal(const SURELOG::FileContent* fileContent,
 
     std::unordered_set<std::string> bodyNames;
     for (auto s : allStrings) {
-      if (IsInside(fileContent, s, eventCtrl)) {
+      if (FindEnclosingEventControl(fileContent, s) == eventCtrl) {
         continue;
       }
       bodyNames.insert(std::string(fileContent->SymName(s)));
@@ -121,7 +124,7 @@ void CheckProcessNotSensitiveToSignal(const SURELOG::FileContent* fileContent,
 
     std::unordered_set<std::string> reported;
     for (auto sig : sensStrings) {
-      if (IsEdgeSignal(fileContent, sig, eventCtrl)) {
+      if (IsEdgeSignal(fileContent, sig)) {
         continue;
       }
       std::string name = std::string(fileContent->SymName(sig));
