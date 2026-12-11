@@ -75,6 +75,7 @@
 #include "rules/nof_parameter_override.h"
 #include "rules/parameter_dynamic_array.h"
 #include "rules/parameter_override.h"
+#include "rules/process_not_sensitive_to_signal.h"
 #include "rules/prototype_return_data_type.h"
 #include "rules/repeat_in_sequence.h"
 #include "rules/scalar_assignment_pattern.h"
@@ -264,6 +265,10 @@ const auto allRules = std::to_array<Rule>({
      .description =
          "Do not use long if else if chains; use case statements instead",
      .check = CheckLongIfElseIf},
+    {.idName = "PROCESS_NOT_SENSITIVE_TO_SIGNAL",
+     .description =
+         "Signals from the sensitivity list are not used inside the process",
+     .check = CheckProcessNotSensitiveToSignal},
 });
 
 constexpr size_t AllRulesSize = allRules.size();

@@ -17,6 +17,7 @@
 
 #include "main/lint_rules.h"
 #include "rules/long_if_else_if.h"
+#include "rules/process_not_sensitive_to_signal.h"
 #include "rules/wildcard_index_forbidden.h"
 #include "utils/init.h"
 
@@ -121,6 +122,19 @@ TEST(LongIfElseIfTest, RaiseError) {
   expectErrorPerformance(basePathPerformance() / "LongIfElseIf" / "RaiseError",
                          verihogg_lint::LINT_LONG_IF_ELSE_IF,
                          CheckLongIfElseIf);
+}
+
+TEST(ProcessNotSensitiveToSignalTest, NoError) {
+  expectNoErrorsPerformance(
+      basePathPerformance() / "ProcessNotSensitiveToSignal" / "NoError",
+      CheckProcessNotSensitiveToSignal);
+}
+
+TEST(ProcessNotSensitiveToSignalTest, RaiseError) {
+  expectErrorPerformance(
+      basePathPerformance() / "ProcessNotSensitiveToSignal" / "RaiseError",
+      verihogg_lint::LINT_PROCESS_NOT_SENSITIVE_TO_SIGNAL,
+      CheckProcessNotSensitiveToSignal);
 }
 
 auto main(int argc, char** argv) -> int {

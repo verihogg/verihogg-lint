@@ -90,6 +90,7 @@ enum LintIdEnum : uint16_t {
   LINT_ILLEGAL_CHECKER_INSTANCE,
   LINT_WILDCARD_INDEX_FORBIDDEN,
   LINT_LONG_IF_ELSE_IF,
+  LINT_PROCESS_NOT_SENSITIVE_TO_SIGNAL,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -319,6 +320,8 @@ inline constexpr std::array kLintRules = {
     LintRuleInfo{
         .type = LINT_LONG_IF_ELSE_IF,
         .text = "Do not use long if-else-if chains (more than %d branches)"},
+    LintRuleInfo{.type = LINT_PROCESS_NOT_SENSITIVE_TO_SIGNAL,
+                 .text = "Process is not sensitive to signal '%s'"},
 };
 
 inline void RegisterLintRules() {

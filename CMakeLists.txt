@@ -234,6 +234,7 @@ set(LINTER_SRC
     linter/src/rules/undeclared_checker.cpp
     linter/src/rules/illegal_checker_instance.cpp
     linter/src/rules/wildcard_index_forbidden.cpp
+    linter/src/rules/process_not_sensitive_to_signal.cpp
     linter/src/rules/long_if_else_if.cpp
     linter/src/fix/source_manager.cpp
     linter/src/fix/replacement.cpp
