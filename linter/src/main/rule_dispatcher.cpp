@@ -94,6 +94,7 @@ auto BuildSetOfSelectedRules(const std::filesystem::path& configFile)
       // they remain valid after the YAML node is destroyed.
       set.insert(*selectedRule);
     }
+    // TODO(@timafrolov): give warning otherwise
   }
   return set;
 }

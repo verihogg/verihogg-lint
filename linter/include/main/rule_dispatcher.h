@@ -142,6 +142,7 @@ struct UhdmRule {
 
 // Runs once on the filtered source set. That set also bounds declaration
 // lookup.
+// TODO(@timafrolov): refactor warning system, merge this with GlobalRule
 struct FilteredGlobalRule {
   std::string_view idName;
   std::string_view description;
