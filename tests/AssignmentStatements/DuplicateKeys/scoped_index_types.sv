@@ -7,9 +7,9 @@ module scoped_index_types;
   int module_values[Narrow];
   int negative_values[NegativeBounds];
   initial begin
-    fixed_values = '{I: 10, 1: 20, default: 0};
-    module_values = '{I: 10, 5: 20};
-    negative_values = '{1: 10, 5: 20};
+    fixed_values = '{I: 10, 1: 20, default: 0}; // expect-error at columns 29
+    module_values = '{I: 10, 5: 20}; // expect-error at columns 30
+    negative_values = '{1: 10, 5: 20}; // expect-error at columns 32
     negative_values = '{1: 10, 6: 20};
   end
   initial begin : narrower
@@ -17,9 +17,9 @@ module scoped_index_types;
     typedef Wide Alias;
     localparam int J = I + 0;
     int values[Alias];
-    values = '{-1: 10, 3: 20};
+    values = '{-1: 10, 3: 20}; // expect-error at columns 24
     values = '{-1: 10, 2: 20};
-    values = '{J: 10, 5: 20};
+    values = '{J: 10, 5: 20}; // expect-error at columns 23
   end
   initial begin : wider
     typedef bit [3:0] Narrow;

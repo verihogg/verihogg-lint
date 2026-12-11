@@ -4,5 +4,5 @@ class external_method;
 endclass
 
 function void external_method::update();
-  value <= 1;
+  value <= 1; // expect-error
 endfunction

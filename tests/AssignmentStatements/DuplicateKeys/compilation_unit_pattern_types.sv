@@ -14,11 +14,11 @@ module compilation_unit_pattern_types;
   UnitRow a;
   int b[UnitIndex];
   initial begin
-    a = '{I: 10, 1: 20, default: 0};
+    a = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
     a = '{I: 10, 2: 20, default: 0};
-    b = '{1'd1 + 1'd1: 10, 2: 20};
+    b = '{1'd1 + 1'd1: 10, 2: 20}; // expect-error at columns 28
     b = '{1'd1 + 1'd1: 10, 0: 20};
-    a = '{unit_scope_package::K: 10, 2: 20, default: 0};
+    a = '{unit_scope_package::K: 10, 2: 20, default: 0}; // expect-error at columns 38
     a = '{unit_scope_package::K: 10, 1: 20, default: 0};
   end
 endmodule

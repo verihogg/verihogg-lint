@@ -14,9 +14,9 @@ module declaration_order_qualified;
   int a[SavedType];
   int b[4];
   initial begin
-    a = '{1:10, 5:20};
+    a = '{1:10, 5:20}; // expect-error at columns 17
     a = '{1:10, 3:20};
-    b = '{Saved:10, 1:20, default:0};
+    b = '{Saved:10, 1:20, default:0}; // expect-error at columns 21
     b = '{Saved:10, 3:20, default:0};
     b = '{visibility_qualified::K:10, 1:20, default:0};
   end

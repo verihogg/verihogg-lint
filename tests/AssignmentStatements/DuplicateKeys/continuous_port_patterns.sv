@@ -6,13 +6,13 @@ module continuous_ansi_ports(
   output logic [3:0] selected[2]
 );
   localparam int I = 1;
-  assign a = '{I: 1, 1: 0, default: 0};
+  assign a = '{I: 1, 1: 0, default: 0}; // expect-error at columns 22
   assign b = '{I: 1, 2: 0, default: 0};
-  assign implicit_net = '{I: 1, 1: 0, default: 0};
+  assign implicit_net = '{I: 1, 1: 0, default: 0}; // expect-error at columns 33
   assign clean_net = '{I: 1, 2: 0, default: 0};
-  assign bidirectional = '{I: 1, 1: 0, default: 0};
-  assign values = '{I: 10, 1: 20, default: 0};
-  assign selected[0] = '{I: 1, 1: 0, default: 0};
+  assign bidirectional = '{I: 1, 1: 0, default: 0}; // expect-error at columns 34
+  assign values = '{I: 10, 1: 20, default: 0}; // expect-error at columns 28
+  assign selected[0] = '{I: 1, 1: 0, default: 0}; // expect-error at columns 32
   assign selected[1] = '{I: 1, 2: 0, default: 0};
 endmodule
 module continuous_nonansi_ports(a, b, c, d);
@@ -20,8 +20,8 @@ module continuous_nonansi_ports(a, b, c, d);
   output [3:0] c, d;
   wire [3:0] c, d;
   localparam int I = 1;
-  assign a = '{I: 1, 1: 0, default: 0};
+  assign a = '{I: 1, 1: 0, default: 0}; // expect-error at columns 22
   assign b = '{I: 1, 2: 0, default: 0};
-  assign c = '{I: 1, 1: 0, default: 0};
+  assign c = '{I: 1, 1: 0, default: 0}; // expect-error at columns 22
   assign d = '{I: 1, 2: 0, default: 0};
 endmodule

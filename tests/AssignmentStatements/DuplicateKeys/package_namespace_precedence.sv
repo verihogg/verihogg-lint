@@ -15,9 +15,9 @@ module package_namespace_precedence;
   int a[4];
   int b[imported_package::T];
   initial begin
-    a = '{imported_package::I: 10, 1: 20, default: 0};
+    a = '{imported_package::I: 10, 1: 20, default: 0}; // expect-error at columns 36
     a = '{imported_package::I: 10, 2: 20, default: 0};
-    b = '{1: 10, 5: 20};
+    b = '{1: 10, 5: 20}; // expect-error at columns 18
     b = '{1: 10, 2: 20};
     a = '{original_package::K: 10, 1: 20, default: 0};
   end

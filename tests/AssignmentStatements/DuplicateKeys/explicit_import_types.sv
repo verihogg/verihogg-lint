@@ -12,15 +12,15 @@ module explicit_type_first;
   localparam Index K = 5;
   int a[Index];
   initial begin
-    a = '{1: 10, 5: 20};
+    a = '{1: 10, 5: 20}; // expect-error at columns 18
     a = '{1: 10, 2: 20};
-    a = '{K: 10, 1: 20};
+    a = '{K: 10, 1: 20}; // expect-error at columns 18
     a = '{K: 10, 2: 20};
     begin : inner
       typedef bit [3:0] Index;
       int b[Index];
       b = '{1: 10, 5: 20};
-      b = '{1: 10, 17: 20};
+      b = '{1: 10, 17: 20}; // expect-error at columns 20
     end
   end
 endmodule
@@ -29,7 +29,7 @@ module explicit_type_last;
   import explicit_types_p::Alias;
   int a[Alias];
   initial begin
-    a = '{1: 10, 5: 20};
+    a = '{1: 10, 5: 20}; // expect-error at columns 18
     a = '{1: 10, 2: 20};
   end
 endmodule
@@ -39,7 +39,7 @@ module explicit_wider_type;
   int a[Index];
   initial begin
     a = '{1: 10, 5: 20};
-    a = '{1: 10, 17: 20};
+    a = '{1: 10, 17: 20}; // expect-error at columns 18
   end
 endmodule
 package explicit_dimensions_p;
@@ -55,7 +55,7 @@ module explicit_value_dimension;
   import explicit_dimensions_q::*;
   int a[Size];
   initial begin
-    a = '{1'd1 + 1'd1: 10, 0: 20, default: 0};
+    a = '{1'd1 + 1'd1: 10, 0: 20, default: 0}; // expect-error at columns 28
     a = '{1'd1 + 1'd1: 10, 2: 20, default: 0};
   end
 endmodule
@@ -64,7 +64,7 @@ module explicit_type_dimension;
   import explicit_dimensions_p::Index;
   int a[Index];
   initial begin
-    a = '{1'd1 + 1'd1: 10, 2: 20};
+    a = '{1'd1 + 1'd1: 10, 2: 20}; // expect-error at columns 28
     a = '{1'd1 + 1'd1: 10, 0: 20};
   end
 endmodule
@@ -73,7 +73,7 @@ module explicit_reverse_dimension;
   import explicit_dimensions_q::Size;
   int a[Size];
   initial begin
-    a = '{1'd1 + 1'd1: 10, 2: 20};
+    a = '{1'd1 + 1'd1: 10, 2: 20}; // expect-error at columns 28
     a = '{1'd1 + 1'd1: 10, 0: 20};
   end
 endmodule
@@ -81,7 +81,7 @@ module comma_import_types;
   import explicit_types_p::Index, explicit_types_q::*;
   int a[Index];
   initial begin
-    a = '{1: 10, 5: 20};
+    a = '{1: 10, 5: 20}; // expect-error at columns 18
     a = '{1: 10, 2: 20};
   end
 endmodule

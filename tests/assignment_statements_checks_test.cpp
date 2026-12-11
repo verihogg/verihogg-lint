@@ -9,12 +9,17 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <memory>
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -32,15 +37,17 @@ namespace {
 using AssignmentCheck = void (*)(const SL::FileContent*, SL::ErrorContainer*,
                                  SL::SymbolTable*);
 
+enum class Waiver : std::uint8_t { Off, On };
+
 struct AssignmentCase {
   std::string filename;
-  std::vector<unsigned> expectedLines;
-  bool waive = false;
-  std::vector<unsigned> expectedColumns;
-  AssignmentCheck check = CheckNonblockingAssignmentInFunction;
-  verihogg_lint::LintIdEnum diagnostic =
-      verihogg_lint::LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION;
+  AssignmentCheck check;
+  verihogg_lint::LintIdEnum diagnostic;
+  Waiver waiver;
 };
+
+using SourcePosition = std::pair<unsigned, unsigned>;
+constexpr unsigned kAnyColumn = 0;
 
 void PrintTo(const AssignmentCase& testCase, std::ostream* output) {
   std::ostringstream diagnostic;
@@ -48,47 +55,89 @@ void PrintTo(const AssignmentCase& testCase, std::ostream* output) {
              << static_cast<unsigned>(testCase.diagnostic);
   *output << "AssignmentCase{fixture=" << std::quoted(testCase.filename)
           << ", diagnostic=" << diagnostic.str()
-          << ", waiver=" << (testCase.waive ? "true" : "false") << '}';
+          << ", waiver=" << (testCase.waiver == Waiver::On ? "true" : "false")
+          << '}';
 }
 
-auto AlwaysCase(const std::string& filename, std::vector<unsigned> lines,
-                std::vector<unsigned> columns, bool waive = false)
+auto FunctionCase(std::string filename, Waiver waiver = Waiver::Off)
     -> AssignmentCase {
-  return {"AlwaysKind/" + filename,
-          std::move(lines),
-          waive,
-          std::move(columns),
-          CheckAlwaysAssignmentKind,
-          verihogg_lint::LINT_ALWAYS_ASSIGNMENT_KIND};
+  return {std::move(filename), CheckNonblockingAssignmentInFunction,
+          verihogg_lint::LINT_NONBLOCKING_ASSIGNMENT_IN_FUNCTION, waiver};
 }
 
-auto SelfCase(const std::string& filename, std::vector<unsigned> lines,
-              std::vector<unsigned> columns, bool waive = false)
+auto AlwaysCase(const std::string& filename, Waiver waiver = Waiver::Off)
     -> AssignmentCase {
-  return {"SelfAssignment/" + filename,
-          std::move(lines),
-          waive,
-          std::move(columns),
-          CheckSelfAssignment,
-          verihogg_lint::LINT_SELF_ASSIGNMENT};
+  return {"AlwaysKind/" + filename, CheckAlwaysAssignmentKind,
+          verihogg_lint::LINT_ALWAYS_ASSIGNMENT_KIND, waiver};
 }
 
-auto DuplicateKeyCase(const std::string& filename, std::vector<unsigned> lines,
-                      std::vector<unsigned> columns, bool waive = false)
+auto SelfCase(const std::string& filename, Waiver waiver = Waiver::Off)
     -> AssignmentCase {
-  return {"DuplicateKeys/" + filename,
-          std::move(lines),
-          waive,
-          std::move(columns),
-          nullptr,
-          verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY};
+  return {"SelfAssignment/" + filename, CheckSelfAssignment,
+          verihogg_lint::LINT_SELF_ASSIGNMENT, waiver};
+}
+
+auto DuplicateKeyCase(const std::string& filename, Waiver waiver = Waiver::Off)
+    -> AssignmentCase {
+  return {"DuplicateKeys/" + filename, nullptr,
+          verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY, waiver};
+}
+
+// A trailing "// expect-error" marks one diagnostic anywhere on that line.
+// " at columns 5, 17" checks exact positions, including multiple diagnostics
+// on the same line. A colon can introduce a short explanation.
+void ReadExpectedDiagnostics(const std::filesystem::path& path,
+                             std::vector<SourcePosition>& positions) {
+  std::ifstream fixture(path);
+  ASSERT_TRUE(fixture.is_open()) << path;
+  constexpr std::string_view kMarker = "// expect-error";
+  constexpr std::string_view kColumns = " at columns ";
+  constexpr std::string_view kSeparator = ", ";
+  unsigned lineNumber = 0;
+  for (std::string line; std::getline(fixture, line);) {
+    ++lineNumber;
+    const auto marker = line.find(kMarker);
+    if (marker == std::string::npos) {
+      continue;
+    }
+    SCOPED_TRACE(path.string() + ":" + std::to_string(lineNumber));
+    std::string_view columns =
+        std::string_view(line).substr(marker + kMarker.size());
+    if (columns.ends_with('\r')) {
+      columns.remove_suffix(1);
+    }
+    columns = columns.substr(0, columns.find(':'));
+    if (columns.empty()) {
+      positions.emplace_back(lineNumber, kAnyColumn);
+      continue;
+    }
+    ASSERT_TRUE(columns.starts_with(kColumns)) << line;
+    columns.remove_prefix(kColumns.size());
+    while (true) {
+      const auto separator = columns.find(kSeparator);
+      const auto field = columns.substr(0, separator);
+      unsigned column = 0;
+      const auto* first = std::to_address(field.begin());
+      const auto* last = std::to_address(field.end());
+      const auto result = std::from_chars(first, last, column);
+      ASSERT_TRUE(result.ec == std::errc{} && result.ptr == last &&
+                  column > 0 && column <= marker)
+          << line;
+      positions.emplace_back(lineNumber, column);
+      if (separator == std::string_view::npos) {
+        break;
+      }
+      columns.remove_prefix(separator + kSeparator.size());
+    }
+  }
+  ASSERT_FALSE(fixture.bad()) << path;
 }
 
 TEST(AssignmentCasePrinting, IncludesFixtureDiagnosticAndWaiver) {
-  EXPECT_EQ(::testing::PrintToString(SelfCase("direct.sv", {4}, {5}, true)),
+  EXPECT_EQ(::testing::PrintToString(SelfCase("direct.sv", Waiver::On)),
             "AssignmentCase{fixture=\"SelfAssignment/direct.sv\", "
             "diagnostic=LN0812, waiver=true}");
-  EXPECT_EQ(::testing::PrintToString(DuplicateKeyCase("clean.sv", {}, {})),
+  EXPECT_EQ(::testing::PrintToString(DuplicateKeyCase("clean.sv")),
             "AssignmentCase{fixture=\"DuplicateKeys/clean.sv\", "
             "diagnostic=LN0813, waiver=false}");
 }
@@ -100,7 +149,10 @@ TEST_P(AssignmentStatementsTest, ReportsEachViolationAtItsLocation) {
   const auto& testCase = GetParam();
   const std::filesystem::path inputPath =
       std::filesystem::path{VERIHOGG_TEST_ASSIGNMENT_ROOT} / testCase.filename;
-  ASSERT_TRUE(std::filesystem::is_regular_file(inputPath));
+  std::vector<SourcePosition> expectedPositions;
+  ASSERT_NO_FATAL_FAILURE(
+      ReadExpectedDiagnostics(inputPath, expectedPositions));
+  std::ranges::sort(expectedPositions);
 
   SL::SymbolTable symbols;
   SL::ErrorContainer errors(&symbols);
@@ -127,11 +179,13 @@ TEST_P(AssignmentStatementsTest, ReportsEachViolationAtItsLocation) {
   auto waiver = waivers.end();
   const SL::ErrorDefinition::ErrorType kErrorType =
       verihogg_lint::LintId{testCase.diagnostic};
-  if (testCase.waive) {
-    ASSERT_FALSE(testCase.expectedLines.empty());
+  const bool applyWaiver = testCase.waiver == Waiver::On;
+  if (applyWaiver) {
+    ASSERT_FALSE(expectedPositions.empty());
     waiver = waivers.emplace(
-        kErrorType, SL::Waiver::WaiverData(kErrorType, inputFilename,
-                                           testCase.expectedLines.front(), ""));
+        kErrorType,
+        SL::Waiver::WaiverData(kErrorType, inputFilename,
+                               expectedPositions.front().first, ""));
   }
   if (testCase.diagnostic ==
       verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY) {
@@ -151,251 +205,132 @@ TEST_P(AssignmentStatementsTest, ReportsEachViolationAtItsLocation) {
   }
 
   EXPECT_EQ(errors.getErrorStats().nbError,
-            testCase.waive ? 0 : testCase.expectedLines.size());
+            applyWaiver ? 0 : expectedPositions.size());
 
   const auto& diagnostics = errors.getErrors();
-  ASSERT_EQ(diagnostics.size(), testCase.expectedLines.size());
-  std::vector<unsigned> actualLines;
-  std::vector<std::pair<unsigned, unsigned>> actualPositions;
+  ASSERT_EQ(diagnostics.size(), expectedPositions.size());
+  std::vector<SourcePosition> actualPositions;
   for (const auto& diagnostic : diagnostics) {
     EXPECT_EQ(diagnostic.getType(), kErrorType);
     ASSERT_EQ(diagnostic.getLocations().size(), 1U);
     const auto& location = diagnostic.getLocations().front();
-    actualLines.push_back(location.m_line);
     actualPositions.emplace_back(location.m_line, location.m_column);
     EXPECT_GT(location.m_column, 0U);
     EXPECT_EQ(std::filesystem::path{SL::FileSystem::getInstance()->toPath(
                   location.m_fileId)},
               inputPath);
   }
-  std::ranges::sort(actualLines);
-  EXPECT_EQ(actualLines, testCase.expectedLines);
-  if (!testCase.expectedColumns.empty()) {
-    ASSERT_EQ(testCase.expectedLines.size(), testCase.expectedColumns.size());
-    std::vector<std::pair<unsigned, unsigned>> expectedPositions;
-    expectedPositions.reserve(testCase.expectedLines.size());
-    for (std::size_t index = 0; index < testCase.expectedLines.size();
-         ++index) {
-      expectedPositions.emplace_back(testCase.expectedLines.at(index),
-                                     testCase.expectedColumns.at(index));
+  std::ranges::sort(actualPositions);
+  for (std::size_t index = 0; index < expectedPositions.size(); ++index) {
+    const auto [expectedLine, expectedColumn] = expectedPositions.at(index);
+    const auto [actualLine, actualColumn] = actualPositions.at(index);
+    SCOPED_TRACE("Expected diagnostic at " + inputFilename + ":" +
+                 std::to_string(expectedLine));
+    EXPECT_EQ(actualLine, expectedLine);
+    if (expectedColumn != kAnyColumn) {
+      EXPECT_EQ(actualColumn, expectedColumn);
     }
-    std::ranges::sort(actualPositions);
-    std::ranges::sort(expectedPositions);
-    EXPECT_EQ(actualPositions, expectedPositions);
   }
 }
 
 INSTANTIATE_TEST_SUITE_P(
     AssignmentStatements, AssignmentStatementsTest,
     ::testing::Values(
-        AssignmentCase{"direct.sv", {5}, false, {5}},
-        AssignmentCase{"same_line.sv", {4, 4}, false, {5, 17}},
-        AssignmentCase{"blocking.sv", {}}, AssignmentCase{"nested.sv", {7, 11}},
-        AssignmentCase{"comparison.sv", {}},
-        AssignmentCase{"outside_functions.sv", {}},
-        AssignmentCase{"multiple.sv", {5, 6, 7}},
-        AssignmentCase{"scopes.sv", {4, 11, 18}},
-        AssignmentCase{"extern_method.sv", {7}},
-        AssignmentCase{"constructor.sv", {4}},
-        AssignmentCase{"direct.sv", {5}, true},
-        AlwaysCase("ff_bad.sv", {4}, {5}), AlwaysCase("comb_bad.sv", {4}, {5}),
-        AlwaysCase("clean.sv", {}, {}), AlwaysCase("outside.sv", {}, {}),
-        AlwaysCase("compound.sv", {4}, {5}),
-        AlwaysCase("updates_ff.sv", {5, 6, 7, 8, 10, 11, 13, 14, 15, 16},
-                   {5, 5, 5, 5, 7, 7, 10, 10, 10, 10}),
-        AlwaysCase("updates_contexts.sv", {}, {}),
-        AlwaysCase("updates_for.sv", {5, 7, 12}, {7, 9, 7}),
-        AlwaysCase("expression_updates.sv",
-                   {6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
-                    16, 17, 18, 19, 19, 20, 20, 21, 22, 23},
-                   {11, 11, 11, 11, 11, 11, 11, 11, 11, 11,
-                    11, 11, 11, 11, 16, 5,  10, 11, 11, 10}),
-        AlwaysCase("expression_contexts.sv", {22}, {15}),
-        AlwaysCase("expression_for.sv", {5}, {13}),
-        AlwaysCase("task_context.sv", {8}, {5}),
-        AlwaysCase("nested.sv", {5, 8, 10, 17, 19, 19}, {7, 12, 11, 7, 5, 13}),
-        AlwaysCase("ff_bad.sv", {4}, {5}, true),
-        AlwaysCase("comb_bad.sv", {4}, {5}, true),
-        SelfCase("direct.sv", {4, 5, 6}, {5, 5, 5}),
-        SelfCase("constant_indices.sv",
-                 {10, 11, 12, 13, 14, 15, 16, 17, 21, 22},
-                 {5, 5, 5, 5, 5, 5, 5, 5, 7, 7}),
-        SelfCase("constant_indices_clean.sv", {}, {}),
-        SelfCase("subroutine_indices.sv",
-                 {7, 8, 9, 10, 13, 15, 20, 21, 22, 26, 27, 28, 29, 34, 35, 36,
-                  39},
-                 {5, 5, 5, 5, 7, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5}),
-        SelfCase("subroutine_indices_clean.sv", {}, {}),
-        SelfCase("foreach_indices.sv", {7, 8, 9, 11, 13, 16, 20, 21, 24},
-                 {7, 7, 7, 9, 7, 9, 26, 5, 20}),
-        SelfCase("foreach_indices_clean.sv", {}, {}),
-        SelfCase("context_indices.sv",
-                 {7, 8, 12, 16, 20, 23, 29, 30, 31, 38, 39, 43, 50},
-                 {9, 9, 17, 15, 5, 7, 16, 25, 14, 5, 5, 5, 11}),
-        SelfCase("context_indices_clean.sv", {}, {}),
-        SelfCase("continuous_assignments.sv",
-                 {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 23},
-                 {10, 10, 10, 10, 10, 10, 10, 11, 11, 10, 10, 10, 10, 17}),
-        SelfCase("continuous_assignments_clean.sv", {}, {}),
-        SelfCase("selectors.sv", {6, 7, 8}, {5, 5, 5}),
-        SelfCase("binary_literal_indices.sv",
-                 {7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23},
-                 {5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 10, 10}),
-        SelfCase("binary_literal_indices_clean.sv", {}, {}),
-        SelfCase("variable_indices.sv", {7, 8, 16}, {5, 5, 7}),
-        SelfCase("compound_references.sv", {5, 8}, {5, 5}),
-        SelfCase("slices.sv", {7, 8, 9, 10, 11, 12, 13}, {5, 5, 5, 5, 5, 5, 5}),
-        SelfCase("slices_clean.sv", {}, {}),
-        SelfCase("port_indices_ansi.sv", {7, 8, 9, 10, 11, 12, 13, 17, 26, 27},
-                 {5, 5, 5, 5, 5, 5, 5, 7, 5, 5}),
-        SelfCase("port_indices_nonansi.sv", {9, 10, 11, 12, 13, 14, 18},
-                 {5, 5, 5, 5, 5, 5, 7}),
-        SelfCase("port_indices_clean.sv", {}, {}),
-        SelfCase("for_indices.sv", {8, 10, 11, 12, 14, 15, 18, 19, 22},
-                 {7, 7, 7, 7, 7, 7, 7, 7, 7}),
-        SelfCase("for_shadowing.sv", {6, 9, 11, 14, 18, 20},
-                 {7, 9, 7, 9, 5, 11}),
-        SelfCase("for_indices_clean.sv", {}, {}),
-        SelfCase("nested.sv", {5, 8, 10, 14, 14}, {7, 12, 11, 5, 12}),
-        SelfCase("clean.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}),
-        SelfCase("delayed.sv", {}, {}), SelfCase("scopes.sv", {7}, {5}, true),
-        DuplicateKeyCase("timing_controls.sv",
-                         {9, 11, 13, 15, 17, 19, 21, 23, 25},
-                         {20, 21, 32, 33, 43, 44, 20, 22, 25}),
-        DuplicateKeyCase("timing_target_contexts.sv", {6, 8, 10, 12},
-                         {31, 23, 36, 24}),
-        DuplicateKeyCase("shared_constant_values.sv",
-                         {16, 18, 19, 21, 27, 29, 32, 33},
-                         {17, 17, 17, 20, 23, 23, 17, 34}),
-        DuplicateKeyCase("declaration_order_values.sv", {8, 10, 16, 24},
-                         {17, 17, 17, 19}),
-        DuplicateKeyCase("declaration_order_types.sv", {10, 12, 18, 26, 33, 40},
-                         {17, 17, 17, 22, 22, 22}),
-        DuplicateKeyCase("declaration_order_imports.sv",
-                         {22, 24, 26, 28, 44, 46, 48, 50},
-                         {22, 21, 29, 28, 22, 21, 29, 28}),
-        DuplicateKeyCase("declaration_order_headers.sv", {8, 10, 22, 24},
-                         {17, 17, 17, 17}),
-        DuplicateKeyCase("declaration_order_qualified.sv", {17, 19}, {17, 21}),
-        DuplicateKeyCase("declaration_order_targets.sv", {7, 8, 14, 17},
-                         {20, 22, 20, 22}),
-        DuplicateKeyCase("inferred_unbased_values.sv",
-                         {13, 14, 17, 18, 20, 22, 24, 26, 28, 30, 32},
-                         {20, 21, 24, 22, 31, 31, 36, 31, 32, 31, 21}),
-        DuplicateKeyCase("inferred_unbased_dependencies.sv",
-                         {16, 18, 20, 22, 24, 26, 28, 30, 35, 37},
-                         {20, 23, 22, 28, 22, 23, 24, 26, 33, 22}),
-        DuplicateKeyCase("inferred_unbased_parameters.sv",
-                         {16, 18, 20, 22, 24, 26, 28, 39, 41, 43},
-                         {24, 46, 46, 51, 20, 24, 23, 22, 20, 31}),
-        DuplicateKeyCase("struct_bad.sv", {5, 6, 8}, {5, 5, 5}),
-        DuplicateKeyCase("array_bad.sv", {5, 6}, {5, 5}),
-        DuplicateKeyCase("signed_literals.sv", {5}, {26}),
-        DuplicateKeyCase("literal_encodings.sv", {5, 6, 9, 11, 13, 14, 15},
-                         {32, 32, 41, 41, 39, 32, 32}),
-        DuplicateKeyCase("arithmetic_edges.sv",
-                         {4, 6, 7, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19},
-                         {27, 30, 33, 33, 30, 38, 32, 32, 29, 29, 32, 31, 32}),
-        DuplicateKeyCase("qualified_keys.sv", {9, 10}, {48, 56}),
-        DuplicateKeyCase("type_parameter_shadow.sv", {}, {}),
-        DuplicateKeyCase("type_parameter_ports.sv", {}, {}),
-        DuplicateKeyCase("type_parameter_mixed_ports.sv", {}, {}),
-        DuplicateKeyCase("type_parameter_interface_class.sv", {}, {}),
-        DuplicateKeyCase("type_parameter_unit_interface_class.sv", {}, {}),
-        DuplicateKeyCase("type_parameter_scope_isolation.sv", {65, 67},
-                         {18, 21}),
-        DuplicateKeyCase("type_parameter_ports_scopes.sv", {24, 36, 38, 49, 51},
-                         {23, 18, 21, 18, 21}),
-        DuplicateKeyCase("type_parameter_ports_control.sv",
-                         {16, 18, 28, 30, 40, 42}, {18, 21, 18, 21, 18, 21}),
-        DuplicateKeyCase("type_parameter_unit.sv", {}, {}),
-        DuplicateKeyCase("type_parameter_unit_value.sv", {14, 16}, {16, 19}),
-        DuplicateKeyCase("type_parameter_control.sv", {11, 13, 23, 24},
-                         {18, 21, 18, 21}),
-        DuplicateKeyCase("resolved_type_parameters.sv",
-                         {6, 7, 9, 19, 20, 22, 31, 32, 34, 43, 44, 46, 55, 56,
-                          58, 67, 68, 70, 82},
-                         {28, 19, 18, 28, 19, 18, 28, 19, 18, 28, 19, 18, 28,
-                          19, 18, 28, 19, 18, 30}),
-        DuplicateKeyCase("overridable_type_indices.sv", {6, 15, 24, 33, 42},
-                         {18, 18, 18, 18, 18}),
-        DuplicateKeyCase("aggregate_targets.sv",
-                         {13, 22, 24, 26, 27, 29, 30, 32, 39},
-                         {32, 18, 22, 28, 28, 31, 37, 46, 29}),
-        DuplicateKeyCase("typed_pattern_targets.sv", {10, 12, 13, 15, 17},
-                         {21, 27, 24, 21, 26}),
-        DuplicateKeyCase("atomic_pattern_targets.sv",
-                         {13, 15, 16, 17, 18, 19, 20, 21, 22},
-                         {24, 21, 22, 21, 26, 25, 27, 33, 27}),
-        DuplicateKeyCase("implicit_constant_types.sv",
-                         {14, 16, 18, 20, 22, 23, 25, 30},
-                         {29, 29, 36, 38, 33, 28, 34, 29}),
-        DuplicateKeyCase("independent_scope_constants.sv",
-                         {14, 21, 33, 42, 46, 56, 66, 72},
-                         {18, 18, 18, 18, 20, 18, 19, 18}),
-        DuplicateKeyCase("cross_package_constants.sv", {20, 22, 24},
-                         {32, 43, 34}),
-        DuplicateKeyCase("package_namespace_precedence.sv", {18, 20}, {36, 18}),
-        DuplicateKeyCase("imported_index_dependencies.sv", {19, 21, 23},
-                         {28, 40, 29}),
-        DuplicateKeyCase("compilation_unit_pattern_types.sv", {17, 19, 21},
-                         {18, 28, 38}),
-        DuplicateKeyCase("ansi_port_targets.sv",
-                         {15, 17, 19, 20, 22, 23, 24, 25, 26, 27, 28, 34},
-                         {18, 22, 17, 17, 18, 18, 31, 32, 31, 28, 26, 20}),
-        DuplicateKeyCase("nonansi_port_targets.sv",
-                         {10, 11, 13, 14, 16, 17, 26, 27},
-                         {18, 18, 17, 17, 18, 18, 18, 17}),
-        DuplicateKeyCase("port_index_types.sv",
-                         {14, 16, 17, 18, 20, 22, 23, 30, 39},
-                         {18, 18, 32, 32, 31, 26, 28, 28, 18}),
-        DuplicateKeyCase("port_header_contexts.sv", {2, 9, 22, 32},
-                         {37, 18, 20, 18}),
-        DuplicateKeyCase("continuous_patterns.sv",
-                         {6, 15, 17, 19, 21, 22, 23, 24, 26, 30},
-                         {36, 42, 32, 32, 33, 36, 33, 33, 39, 37}),
-        DuplicateKeyCase("continuous_port_patterns.sv",
-                         {9, 11, 13, 14, 15, 23, 25},
-                         {22, 33, 34, 28, 32, 22, 22}),
-        DuplicateKeyCase("continuous_index_types.sv",
-                         {17, 19, 21, 23, 25, 27, 29},
-                         {28, 48, 41, 40, 40, 33, 33}),
-        DuplicateKeyCase("explicit_import_values.sv",
-                         {12, 14, 18, 28, 37, 47, 57, 65},
-                         {18, 22, 20, 18, 18, 18, 18, 18}),
-        DuplicateKeyCase("explicit_import_types.sv",
-                         {15, 17, 23, 32, 42, 58, 67, 76, 84},
-                         {18, 18, 20, 18, 18, 28, 28, 28, 18}),
-        DuplicateKeyCase("explicit_import_dependencies.sv", {23, 25, 36, 38},
-                         {42, 42, 18, 18}),
-        DuplicateKeyCase("explicit_import_unit.sv", {17, 23, 27}, {23, 18, 20}),
-        DuplicateKeyCase("index_types.sv", {5, 7}, {25, 22}),
-        DuplicateKeyCase("typedef_index_types.sv", {18, 19, 21, 23, 25},
-                         {24, 23, 22, 31, 32}),
-        DuplicateKeyCase("unbased_literals.sv", {6, 7, 9, 12, 13, 17},
-                         {30, 29, 25, 27, 35, 34}),
-        DuplicateKeyCase("scoped_index_types.sv", {10, 11, 12, 20, 22},
-                         {29, 30, 32, 24, 23}),
-        DuplicateKeyCase("scoped_constants.sv", {8, 10, 11, 16, 18},
-                         {26, 34, 34, 25, 30}),
-        DuplicateKeyCase("pattern_contexts.sv", {3, 7, 8}, {32, 27, 28}),
-        DuplicateKeyCase(
-            "resolved_index_contexts.sv",
-            {18, 20, 22, 24, 26, 28, 31, 32, 40, 47, 49, 51, 53, 77},
-            {32, 23, 34, 26, 26, 38, 37, 39, 23, 29, 29, 31, 27, 50}),
-        DuplicateKeyCase("numeric_values.sv",
-                         {9, 10, 11, 12, 13, 14, 15, 17, 19, 20, 21, 22},
-                         {34, 23, 30, 27, 25, 26, 32, 26, 26, 29, 27, 26}),
-        DuplicateKeyCase("constant_values.sv", {7, 8}, {27, 27}),
-        DuplicateKeyCase("constant_dependencies.sv", {8}, {30}),
-        DuplicateKeyCase("instance_overrides.sv", {}, {}),
-        DuplicateKeyCase("clean.sv", {}, {}),
-        DuplicateKeyCase("nested_clean.sv", {}, {}),
-        DuplicateKeyCase("nested.sv", {5, 6}, {25, 5}),
-        DuplicateKeyCase("special_keys.sv", {4, 5}, {23, 28}),
-        DuplicateKeyCase("named_keys.sv", {7, 8, 9}, {29, 26, 33}),
-        DuplicateKeyCase("waiver.sv", {3}, {27}),
-        DuplicateKeyCase("waiver.sv", {3}, {27}, true)),
+        FunctionCase("direct.sv"), FunctionCase("same_line.sv"),
+        FunctionCase("blocking.sv"), FunctionCase("nested.sv"),
+        FunctionCase("comparison.sv"), FunctionCase("outside_functions.sv"),
+        FunctionCase("multiple.sv"), FunctionCase("scopes.sv"),
+        FunctionCase("extern_method.sv"), FunctionCase("constructor.sv"),
+        FunctionCase("direct.sv", Waiver::On), AlwaysCase("ff_bad.sv"),
+        AlwaysCase("comb_bad.sv"), AlwaysCase("clean.sv"),
+        AlwaysCase("outside.sv"), AlwaysCase("compound.sv"),
+        AlwaysCase("updates_ff.sv"), AlwaysCase("updates_contexts.sv"),
+        AlwaysCase("updates_for.sv"), AlwaysCase("expression_updates.sv"),
+        AlwaysCase("expression_contexts.sv"), AlwaysCase("expression_for.sv"),
+        AlwaysCase("task_context.sv"), AlwaysCase("nested.sv"),
+        AlwaysCase("ff_bad.sv", Waiver::On),
+        AlwaysCase("comb_bad.sv", Waiver::On), SelfCase("direct.sv"),
+        SelfCase("constant_indices.sv"), SelfCase("constant_indices_clean.sv"),
+        SelfCase("subroutine_indices.sv"),
+        SelfCase("subroutine_indices_clean.sv"), SelfCase("foreach_indices.sv"),
+        SelfCase("foreach_indices_clean.sv"), SelfCase("context_indices.sv"),
+        SelfCase("context_indices_clean.sv"),
+        SelfCase("continuous_assignments.sv"),
+        SelfCase("continuous_assignments_clean.sv"), SelfCase("selectors.sv"),
+        SelfCase("binary_literal_indices.sv"),
+        SelfCase("binary_literal_indices_clean.sv"),
+        SelfCase("variable_indices.sv"), SelfCase("compound_references.sv"),
+        SelfCase("slices.sv"), SelfCase("slices_clean.sv"),
+        SelfCase("port_indices_ansi.sv"), SelfCase("port_indices_nonansi.sv"),
+        SelfCase("port_indices_clean.sv"), SelfCase("for_indices.sv"),
+        SelfCase("for_shadowing.sv"), SelfCase("for_indices_clean.sv"),
+        SelfCase("nested.sv"), SelfCase("clean.sv"), SelfCase("scopes.sv"),
+        SelfCase("delayed.sv"), SelfCase("scopes.sv", Waiver::On),
+        DuplicateKeyCase("timing_controls.sv"),
+        DuplicateKeyCase("timing_target_contexts.sv"),
+        DuplicateKeyCase("shared_constant_values.sv"),
+        DuplicateKeyCase("declaration_order_values.sv"),
+        DuplicateKeyCase("declaration_order_types.sv"),
+        DuplicateKeyCase("declaration_order_imports.sv"),
+        DuplicateKeyCase("declaration_order_headers.sv"),
+        DuplicateKeyCase("declaration_order_qualified.sv"),
+        DuplicateKeyCase("declaration_order_targets.sv"),
+        DuplicateKeyCase("inferred_unbased_values.sv"),
+        DuplicateKeyCase("inferred_unbased_dependencies.sv"),
+        DuplicateKeyCase("inferred_unbased_parameters.sv"),
+        DuplicateKeyCase("struct_bad.sv"), DuplicateKeyCase("array_bad.sv"),
+        DuplicateKeyCase("signed_literals.sv"),
+        DuplicateKeyCase("literal_encodings.sv"),
+        DuplicateKeyCase("arithmetic_edges.sv"),
+        DuplicateKeyCase("qualified_keys.sv"),
+        DuplicateKeyCase("type_parameter_shadow.sv"),
+        DuplicateKeyCase("type_parameter_ports.sv"),
+        DuplicateKeyCase("type_parameter_mixed_ports.sv"),
+        DuplicateKeyCase("type_parameter_interface_class.sv"),
+        DuplicateKeyCase("type_parameter_unit_interface_class.sv"),
+        DuplicateKeyCase("type_parameter_scope_isolation.sv"),
+        DuplicateKeyCase("type_parameter_ports_scopes.sv"),
+        DuplicateKeyCase("type_parameter_ports_control.sv"),
+        DuplicateKeyCase("type_parameter_unit.sv"),
+        DuplicateKeyCase("type_parameter_unit_value.sv"),
+        DuplicateKeyCase("type_parameter_control.sv"),
+        DuplicateKeyCase("resolved_type_parameters.sv"),
+        DuplicateKeyCase("overridable_type_indices.sv"),
+        DuplicateKeyCase("aggregate_targets.sv"),
+        DuplicateKeyCase("typed_pattern_targets.sv"),
+        DuplicateKeyCase("atomic_pattern_targets.sv"),
+        DuplicateKeyCase("implicit_constant_types.sv"),
+        DuplicateKeyCase("independent_scope_constants.sv"),
+        DuplicateKeyCase("cross_package_constants.sv"),
+        DuplicateKeyCase("package_namespace_precedence.sv"),
+        DuplicateKeyCase("imported_index_dependencies.sv"),
+        DuplicateKeyCase("compilation_unit_pattern_types.sv"),
+        DuplicateKeyCase("ansi_port_targets.sv"),
+        DuplicateKeyCase("nonansi_port_targets.sv"),
+        DuplicateKeyCase("port_index_types.sv"),
+        DuplicateKeyCase("port_header_contexts.sv"),
+        DuplicateKeyCase("continuous_patterns.sv"),
+        DuplicateKeyCase("continuous_port_patterns.sv"),
+        DuplicateKeyCase("continuous_index_types.sv"),
+        DuplicateKeyCase("explicit_import_values.sv"),
+        DuplicateKeyCase("explicit_import_types.sv"),
+        DuplicateKeyCase("explicit_import_dependencies.sv"),
+        DuplicateKeyCase("explicit_import_unit.sv"),
+        DuplicateKeyCase("index_types.sv"),
+        DuplicateKeyCase("typedef_index_types.sv"),
+        DuplicateKeyCase("unbased_literals.sv"),
+        DuplicateKeyCase("scoped_index_types.sv"),
+        DuplicateKeyCase("scoped_constants.sv"),
+        DuplicateKeyCase("pattern_contexts.sv"),
+        DuplicateKeyCase("resolved_index_contexts.sv"),
+        DuplicateKeyCase("numeric_values.sv"),
+        DuplicateKeyCase("constant_values.sv"),
+        DuplicateKeyCase("constant_dependencies.sv"),
+        DuplicateKeyCase("instance_overrides.sv"), DuplicateKeyCase("clean.sv"),
+        DuplicateKeyCase("nested_clean.sv"), DuplicateKeyCase("nested.sv"),
+        DuplicateKeyCase("special_keys.sv"), DuplicateKeyCase("named_keys.sv"),
+        DuplicateKeyCase("waiver.sv"),
+        DuplicateKeyCase("waiver.sv", Waiver::On)),
     [](const ::testing::TestParamInfo<AssignmentCase>& testInfo) {
       return (testInfo.param.diagnostic ==
                       verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY
@@ -404,7 +339,7 @@ INSTANTIATE_TEST_SUITE_P(
               : testInfo.param.check == CheckAlwaysAssignmentKind ? "always_"
                                                                   : "") +
              std::filesystem::path{testInfo.param.filename}.stem().string() +
-             (testInfo.param.waive ? "_waived" : "");
+             (testInfo.param.waiver == Waiver::On ? "_waived" : "");
     });
 
 }  // namespace

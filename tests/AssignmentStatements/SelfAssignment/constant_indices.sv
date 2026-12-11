@@ -7,19 +7,19 @@ module constant_indices #(parameter int P = 1, parameter Q = 2);
   logic [15:0] q;
   struct packed {int x; int y;} items[4];
   initial begin
-    a[P] = a[P];
-    a[Q] <= a[(Q)];
-    a[I] = a[I];
-    a[FIRST] = a[FIRST];
-    q[H:0] = q[H:0];
-    q[HIGH:LOW] <= q[HIGH:LOW];
-    q[I +: 4] = q[I +: 4];
-    items[SECOND].x = items[SECOND].x;
+    a[P] = a[P]; // expect-error at columns 5
+    a[Q] <= a[(Q)]; // expect-error at columns 5
+    a[I] = a[I]; // expect-error at columns 5
+    a[FIRST] = a[FIRST]; // expect-error at columns 5
+    q[H:0] = q[H:0]; // expect-error at columns 5
+    q[HIGH:LOW] <= q[HIGH:LOW]; // expect-error at columns 5
+    q[I +: 4] = q[I +: 4]; // expect-error at columns 5
+    items[SECOND].x = items[SECOND].x; // expect-error at columns 5
     begin : local_constants
       localparam int I = 2;
       enum {FIRST = 2} local_index;
-      a[I] = a[I];
-      a[FIRST] = a[FIRST];
+      a[I] = a[I]; // expect-error at columns 7
+      a[FIRST] = a[FIRST]; // expect-error at columns 7
     end
   end
 endmodule

@@ -20,9 +20,9 @@ module explicit_dependency_use;
   int a[4];
   int b[explicit_deps_selected::Alias];
   initial begin
-    a = '{explicit_deps_selected::K: 10, 2: 20, default: 0};
+    a = '{explicit_deps_selected::K: 10, 2: 20, default: 0}; // expect-error at columns 42
     a = '{explicit_deps_selected::K: 10, 3: 20, default: 0};
-    b = '{explicit_deps_selected::N: 10, 1: 20};
+    b = '{explicit_deps_selected::N: 10, 1: 20}; // expect-error at columns 42
     b = '{explicit_deps_selected::N: 10, 2: 20};
   end
 endmodule
@@ -33,9 +33,9 @@ module explicit_dependency_imports;
   int a[4];
   int b[Alias];
   initial begin
-    a = '{K: 10, 2: 20, default: 0};
+    a = '{K: 10, 2: 20, default: 0}; // expect-error at columns 18
     a = '{K: 10, 3: 20, default: 0};
-    b = '{1: 10, 5: 20};
+    b = '{1: 10, 5: 20}; // expect-error at columns 18
     b = '{1: 10, 2: 20};
   end
 endmodule

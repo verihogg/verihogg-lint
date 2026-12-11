@@ -11,23 +11,23 @@ module implicit_constant_types;
   int wide[bit [63:0]];
   int indexed[Index];
   initial begin
-    fixed_values = '{U: 10, 15: 20, default: 0};
+    fixed_values = '{U: 10, 15: 20, default: 0}; // expect-error at columns 29
     fixed_values = '{U: 10, -1: 20, default: 0};
-    fixed_values = '{S: 10, -1: 20, default: 0};
+    fixed_values = '{S: 10, -1: 20, default: 0}; // expect-error at columns 29
     fixed_values = '{S: 10, 15: 20, default: 0};
-    fixed_values = '{Inferred: 10, -1: 20, default: 0};
+    fixed_values = '{Inferred: 10, -1: 20, default: 0}; // expect-error at columns 36
     fixed_values = '{Inferred: 10, 15: 20, default: 0};
-    fixed_values = '{Shifted[7]: 10, 1: 20, default: 0};
+    fixed_values = '{Shifted[7]: 10, 1: 20, default: 0}; // expect-error at columns 38
     fixed_values = '{Shifted[7]: 10, 0: 20, default: 0};
-    fixed_values = '{Multi: 10, 15: 20, default: 0};
-    wide = '{Positive: 10, 32'hffffffff: 20};
+    fixed_values = '{Multi: 10, 15: 20, default: 0}; // expect-error at columns 33
+    wide = '{Positive: 10, 32'hffffffff: 20}; // expect-error at columns 28
     wide = '{Positive: 10, 64'hffffffffffffffff: 20};
-    indexed = '{1'd1 + 1'd1: 10, 2: 20};
+    indexed = '{1'd1 + 1'd1: 10, 2: 20}; // expect-error at columns 34
     indexed = '{1'd1 + 1'd1: 10, 0: 20};
   end
   initial begin
     localparam signed [3:0] U = 4'hF;
-    fixed_values = '{U: 10, -1: 20, default: 0};
+    fixed_values = '{U: 10, -1: 20, default: 0}; // expect-error at columns 29
     fixed_values = '{U: 10, 15: 20, default: 0};
   end
 endmodule

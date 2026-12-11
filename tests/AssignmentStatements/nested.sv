@@ -4,11 +4,11 @@ module nested;
     begin
       if (enabled) begin
         begin
-          value <= 1;
+          value <= 1; // expect-error
         end
       end else begin
         for (int index = 0; index < 2; index++) begin
-          value <= index;
+          value <= index; // expect-error
         end
       end
     end

@@ -11,14 +11,14 @@ module independent_scope_values;
   import scope_values::T;
   int a[4];
   initial begin
-    a = '{I: 10, 1: 20, default: 0};
+    a = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
     a = '{I: 10, 2: 20, default: 0};
   end
   initial begin : enum_shadow
     typedef enum {I = 2, J = 3} Local;
     localparam int K = 1;
     a = '{I: 10, 1: 20, default: 0};
-    a = '{K: 10, 1: 20, default: 0};
+    a = '{K: 10, 1: 20, default: 0}; // expect-error at columns 18
   end
 endmodule
 
@@ -30,7 +30,7 @@ module unused_ambiguous_imports;
   typedef bit [W-1:0] Index;
   int a[Index];
   initial begin
-    a = '{K: 10, 1: 20};
+    a = '{K: 10, 1: 20}; // expect-error at columns 18
     a = '{K: 10, 2: 20};
   end
 endmodule
@@ -39,11 +39,11 @@ module imported_constant_dependencies;
   localparam int K = I - 1;
   int a[4];
   initial begin
-    a = '{K: 10, 1: 20, default: 0};
+    a = '{K: 10, 1: 20, default: 0}; // expect-error at columns 18
     a = '{K: 10, 2: 20, default: 0};
     begin
       localparam int I = 3;
-      a = '{I: 10, 3: 20, default: 0};
+      a = '{I: 10, 3: 20, default: 0}; // expect-error at columns 20
       a = '{I: 10, 2: 20, default: 0};
     end
   end
@@ -53,7 +53,7 @@ module wildcard_constant_dependencies;
   localparam int K = I - 1;
   int a[4];
   initial begin
-    a = '{K: 10, 1: 20, default: 0};
+    a = '{K: 10, 1: 20, default: 0}; // expect-error at columns 18
     a = '{K: 10, 2: 20, default: 0};
   end
 endmodule
@@ -63,12 +63,12 @@ module generated_enum_shadow;
   int a[4];
   initial begin
     typedef enum {E[2] = 2} Unrelated;
-    a = '{I0: 10, 1: 20, default: 0};
+    a = '{I0: 10, 1: 20, default: 0}; // expect-error at columns 19
   end
   initial begin
     typedef enum {I[2] = 2} Shadowed;
     localparam int K = 1;
     a = '{I0: 10, 1: 20, default: 0};
-    a = '{K: 10, 1: 20, default: 0};
+    a = '{K: 10, 1: 20, default: 0}; // expect-error at columns 18
   end
 endmodule

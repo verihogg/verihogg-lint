@@ -11,9 +11,9 @@ module m;
   int a[p::T];
   int b[4];
   initial begin
-    a = '{1:10,5:20};
+    a = '{1:10,5:20}; // expect-error at columns 16
     a = '{1:10,2:20};
-    b = '{p::K:10,1:20,default:0};
+    b = '{p::K:10,1:20,default:0}; // expect-error at columns 19
     b = '{p::K:10,2:20,default:0};
   end
 endmodule

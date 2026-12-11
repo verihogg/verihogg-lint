@@ -5,7 +5,7 @@ module constant_dependencies #(parameter int OVERRIDE = 1);
   localparam int INDIRECT_DEPENDENT = DEPENDENT;
   int values[2];
   initial begin
-    values = '{INDIRECT: 10, 1: 20, default: 0};
+    values = '{INDIRECT: 10, 1: 20, default: 0}; // expect-error at columns 30
     values = '{INDIRECT_DEPENDENT: 10, 1: 20, default: 0};
   end
 endmodule

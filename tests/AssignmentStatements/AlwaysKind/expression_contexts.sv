@@ -19,5 +19,5 @@ module expression_contexts(input bit clk, input int d);
     update();
     z <= value();
   end
-  always_comb y <= (z = d);
+  always_comb y <= (z = d); // expect-error at columns 15
 endmodule

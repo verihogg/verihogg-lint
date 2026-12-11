@@ -5,6 +5,6 @@ module task_context(input bit clk, input int d);
   endtask
   always_ff @(posedge clk) begin
     update(d);
-    inline_value = d; // Only this assignment belongs to always_ff.
+    inline_value = d; // expect-error at columns 5: Only this assignment belongs to always_ff.
   end
 endmodule

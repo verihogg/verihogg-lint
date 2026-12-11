@@ -16,11 +16,11 @@ module imported_index_types;
   typedef enum {COUNT = 4} E;
   int fixed_values[COUNT];
   initial begin
-    a = '{1'd1 + 1'd1: 10, 2: 20};
+    a = '{1'd1 + 1'd1: 10, 2: 20}; // expect-error at columns 28
     a = '{1'd1 + 1'd1: 10, 0: 20};
-    b = '{imported_index_alias::J: 10, 2: 20};
+    b = '{imported_index_alias::J: 10, 2: 20}; // expect-error at columns 40
     b = '{imported_index_alias::J: 10, 1: 20};
-    fixed_values = '{I: 10, 1: 20, default: 0};
+    fixed_values = '{I: 10, 1: 20, default: 0}; // expect-error at columns 29
     fixed_values = '{I: 10, 2: 20, default: 0};
   end
 endmodule

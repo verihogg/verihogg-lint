@@ -3,7 +3,7 @@ module explicit_default #(parameter type Index = bit [3:0]);
   initial begin
     a = '{1'd1 + 1'd1: 10, 0: 20};
     a = '{'1: 10, 15: 20};
-    a = '{1: 10, 1: 20};
+    a = '{1: 10, 1: 20}; // expect-error at columns 18
   end
 endmodule
 
@@ -12,7 +12,7 @@ module short_default #(type Index = bit [3:0]);
   initial begin
     a = '{1'd1 + 1'd1: 10, 0: 20};
     a = '{'1: 10, 15: 20};
-    a = '{1: 10, 1: 20};
+    a = '{1: 10, 1: 20}; // expect-error at columns 18
   end
 endmodule
 
@@ -21,7 +21,7 @@ module explicit_required #(parameter type Index);
   initial begin
     a = '{1'd1 + 1'd1: 10, 0: 20};
     a = '{'1: 10, 15: 20};
-    a = '{1: 10, 1: 20};
+    a = '{1: 10, 1: 20}; // expect-error at columns 18
   end
 endmodule
 
@@ -30,7 +30,7 @@ module short_required #(type Index);
   initial begin
     a = '{1'd1 + 1'd1: 10, 0: 20};
     a = '{'1: 10, 15: 20};
-    a = '{1: 10, 1: 20};
+    a = '{1: 10, 1: 20}; // expect-error at columns 18
   end
 endmodule
 
@@ -39,7 +39,7 @@ module reset_to_parameter #(localparam int N = 1, parameter type Index = bit [3:
   initial begin
     a = '{1'd1 + 1'd1: 10, 0: 20};
     a = '{'1: 10, 15: 20};
-    a = '{1: 10, 1: 20};
+    a = '{1: 10, 1: 20}; // expect-error at columns 18
   end
 endmodule
 
