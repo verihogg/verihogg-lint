@@ -23,6 +23,34 @@ void Negate(std::string& bits) {
   }
 }
 
+auto ParseHexLiteral(std::string_view digits, size_t width, bool isSigned)
+    -> std::optional<IntegralValue> {
+  // Validate even digits that will be truncated. hexToBin also accepts non-hex
+  // characters, which do not have a supported numeric value here.
+  if (digits.find_first_not_of("0123456789abcdefABCDEF") !=
+      std::string_view::npos) {
+    return {};
+  }
+  constexpr size_t kBitsPerHexDigit = 4;
+  const auto maximumWidth = width == 0 ? kMaximumWidth : width;
+  const auto maximumDigits =
+      (maximumWidth + kBitsPerHexDigit - 1) / kBitsPerHexDigit;
+  if (digits.size() > maximumDigits) {
+    const auto discardedDigits = digits.size() - maximumDigits;
+    const auto prefix = digits.substr(0, discardedDigits);
+    if (width == 0 && prefix.find_first_not_of('0') != std::string_view::npos) {
+      return {};
+    }
+    digits.remove_prefix(discardedDigits);
+  }
+  auto bits = UHDM::NumUtils::hexToBin(digits);
+  bits.erase(0, bits.find_first_not_of('0'));
+  std::ranges::reverse(bits);
+  bits.resize(width == 0 ? std::max(kMinimumUnsizedWidth, bits.size()) : width,
+              '0');
+  return IntegralValue{std::move(bits), isSigned};
+}
+
 /// Preserve literal width and signedness, including decimals beyond 64 bits.
 /// @sa SURELOG::ExprBuilder::fromString, which can return zero width and lose
 /// signedness for unsized signed decimal literals.
@@ -33,6 +61,7 @@ auto ParseLiteral(std::string spelling) -> std::optional<IntegralValue> {
   auto digits = text;
   size_t width = 0;
   constexpr unsigned kDecimalRadix = 10;
+  constexpr unsigned kHexadecimalRadix = 16;
   unsigned radix = kDecimalRadix;
   bool isSigned = apostrophe == std::string_view::npos;
   if (!isSigned) {
@@ -55,7 +84,7 @@ auto ParseLiteral(std::string spelling) -> std::optional<IntegralValue> {
       return {};
     }
     constexpr std::string_view kRadixLetters = "bBoOdDhH";
-    constexpr std::array kRadices{2U, 8U, 10U, 16U};
+    constexpr std::array kRadices{2U, 8U, kDecimalRadix, kHexadecimalRadix};
     const auto base = kRadixLetters.find(digits.front());
     if (base == std::string_view::npos) {
       return {};
@@ -66,20 +95,16 @@ auto ParseLiteral(std::string spelling) -> std::optional<IntegralValue> {
   if (digits.empty()) {
     return {};
   }
+  if (radix == kHexadecimalRadix) {
+    return ParseHexLiteral(digits, width, isSigned);
+  }
 
   std::string bits;
   for (const auto digit : digits) {
-    constexpr std::string_view kDigits = "0123456789abcdef";
-    constexpr std::string_view kUppercase = "ABCDEF";
-    const auto upper = kUppercase.find(digit);
-    auto value = upper == std::string_view::npos ? kDigits.find(digit)
-                                                 : kDecimalRadix + upper;
-    if (value == std::string_view::npos) {
+    if (digit < '0' || digit >= '0' + static_cast<int>(radix)) {
       return {};
     }
-    if (value >= radix) {
-      return {};
-    }
+    auto value = static_cast<unsigned>(digit - '0');
     for (auto& bit : bits) {
       value += bit == '1' ? radix : 0U;
       bit = (value % 2) != 0 ? '1' : '0';
