@@ -81,6 +81,7 @@
 #include "rules/scalar_assignment_pattern.h"
 #include "rules/select_in_event_control.h"
 #include "rules/select_in_weight.h"
+#include "rules/single_element_concatenation.h"
 #include "rules/system_function_arguments.h"
 #include "rules/target_unpacked_array_concatenation.h"
 #include "rules/task_implemention_scope.h"
@@ -269,6 +270,10 @@ const auto allRules = std::to_array<Rule>({
      .description =
          "Signals from the sensitivity list are not used inside the process",
      .check = CheckProcessNotSensitiveToSignal},
+    {.idName = "SINGLE_ELEMENT_CONCATENATION",
+     .description = "Do not use single element concatenations; "
+                    "string concatenation for a single element is unnecessary",
+     .check = CheckSingleElementConcatenation},
 });
 
 constexpr size_t AllRulesSize = allRules.size();

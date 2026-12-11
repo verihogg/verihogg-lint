@@ -18,6 +18,7 @@
 #include "main/lint_rules.h"
 #include "rules/long_if_else_if.h"
 #include "rules/process_not_sensitive_to_signal.h"
+#include "rules/single_element_concatenation.h"
 #include "rules/wildcard_index_forbidden.h"
 #include "utils/init.h"
 
@@ -135,6 +136,19 @@ TEST(ProcessNotSensitiveToSignalTest, RaiseError) {
       basePathPerformance() / "ProcessNotSensitiveToSignal" / "RaiseError",
       verihogg_lint::LINT_PROCESS_NOT_SENSITIVE_TO_SIGNAL,
       CheckProcessNotSensitiveToSignal);
+}
+
+TEST(SingleElementConcatenationTest, NoError) {
+  expectNoErrorsPerformance(
+      basePathPerformance() / "SingleElementConcatenation" / "NoError",
+      CheckSingleElementConcatenation);
+}
+
+TEST(SingleElementConcatenationTest, RaiseError) {
+  expectErrorPerformance(
+      basePathPerformance() / "SingleElementConcatenation" / "RaiseError",
+      verihogg_lint::LINT_SINGLE_ELEMENT_CONCATENATION,
+      CheckSingleElementConcatenation);
 }
 
 auto main(int argc, char** argv) -> int {
