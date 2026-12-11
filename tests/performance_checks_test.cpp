@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "main/lint_rules.h"
+#include "rules/long_if_else_if.h"
 #include "rules/wildcard_index_forbidden.h"
 #include "utils/init.h"
 
@@ -109,6 +110,17 @@ TEST(WildcardIndexForbiddenTest, RaiseError) {
   expectErrorPerformance(basePathPerformance() / "WildcardIndex" / "RaiseError",
                          verihogg_lint::LINT_WILDCARD_INDEX_FORBIDDEN,
                          CheckWildcardIndexForbidden);
+}
+
+TEST(LongIfElseIfTest, NoError) {
+  expectNoErrorsPerformance(basePathPerformance() / "LongIfElseIf" / "NoError",
+                            CheckLongIfElseIf);
+}
+
+TEST(LongIfElseIfTest, RaiseError) {
+  expectErrorPerformance(basePathPerformance() / "LongIfElseIf" / "RaiseError",
+                         verihogg_lint::LINT_LONG_IF_ELSE_IF,
+                         CheckLongIfElseIf);
 }
 
 auto main(int argc, char** argv) -> int {

@@ -89,6 +89,7 @@ enum LintIdEnum : uint16_t {
   LINT_UNDECLARED_CHECKER,
   LINT_ILLEGAL_CHECKER_INSTANCE,
   LINT_WILDCARD_INDEX_FORBIDDEN,
+  LINT_LONG_IF_ELSE_IF,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -315,6 +316,9 @@ inline constexpr std::array kLintRules = {
                  .text = "Illegal checker instance %s"},
     LintRuleInfo{.type = LINT_WILDCARD_INDEX_FORBIDDEN,
                  .text = "Do not use the wildcard (*) index"},
+    LintRuleInfo{
+        .type = LINT_LONG_IF_ELSE_IF,
+        .text = "Do not use long if-else-if chains (more than %d branches)"},
 };
 
 inline void RegisterLintRules() {

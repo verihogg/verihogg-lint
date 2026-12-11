@@ -61,6 +61,7 @@
 #include "rules/inside_operator_range.h"
 #include "rules/invalid_liblist.h"
 #include "rules/logical_negation.h"
+#include "rules/long_if_else_if.h"
 #include "rules/method_implementation_argument_type.h"
 #include "rules/method_override_argument_name.h"
 #include "rules/missing_for_loop_condition.h"
@@ -259,6 +260,10 @@ const auto allRules = std::to_array<Rule>({
      .description = "Do not use the wildcard (*) index. This can have a "
                     "performance impact",
      .check = CheckWildcardIndexForbidden},
+    {.idName = "LONG_IF_ELSE_IF",
+     .description =
+         "Do not use long if else if chains; use case statements instead",
+     .check = CheckLongIfElseIf},
 });
 
 constexpr size_t AllRulesSize = allRules.size();
