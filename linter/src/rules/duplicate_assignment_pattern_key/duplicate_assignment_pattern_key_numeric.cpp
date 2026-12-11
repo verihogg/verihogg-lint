@@ -1,10 +1,12 @@
 #include "duplicate_assignment_pattern_key_numeric.h"
 
 #include <Surelog/Design/FileContent.h>
+#include <uhdm/NumUtils.h>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdint>
 #include <memory>
 #include <ranges>
 #include <system_error>
@@ -21,6 +23,9 @@ void Negate(std::string& bits) {
   }
 }
 
+/// Preserve literal width and signedness, including decimals beyond 64 bits.
+/// @sa SURELOG::ExprBuilder::fromString, which can return zero width and lose
+/// signedness for unsized signed decimal literals.
 auto ParseLiteral(std::string spelling) -> std::optional<IntegralValue> {
   std::erase(spelling, '_');
   const auto apostrophe = spelling.find('\'');
@@ -295,6 +300,8 @@ auto MultiplyBits(std::string_view left, std::string_view right)
   return product;
 }
 
+/// Keep integer powers exact modulo the result width.
+/// @sa UHDM::ExprEval::reduceExpr, which folds integer powers via std::pow.
 auto PowerBits(std::string base, const IntegralValue& exponent, bool isSigned)
     -> std::string {
   const auto width = base.size();
@@ -400,6 +407,10 @@ auto ShiftBits(std::string bits, std::string_view amount,
   return bits;
 }
 
+/// Propagate evaluation width to operands that inherit it.
+/// @sa SURELOG::ExprBuilder::evalExpr, which does not take the index width.
+/// @sa UHDM::ExprEval::reduceExpr, whose integer paths use 64-bit arithmetic
+/// and fold signed arithmetic right shifts as unsigned shifts.
 auto EvaluateBits(const IntegralExpression& expression, size_t width,
                   bool isSigned) -> std::string {
   using enum SL::VObjectType;
@@ -512,14 +523,14 @@ auto SmallInteger(const IntegralValue& value) -> std::optional<int> {
   if (negative) {
     Negate(magnitude);
   }
-  int result = 0;
-  for (const auto bit : magnitude | std::views::reverse) {
-    result = result * 2 + (bit == '1' ? 1 : 0);
-    if (result >= static_cast<int>(kMaximumWidth)) {
-      return {};
-    }
+  std::ranges::reverse(magnitude);
+  std::uint32_t result = 0;
+  if (UHDM::NumUtils::parseBinary(magnitude, &result) !=
+          std::to_address(magnitude.end()) ||
+      result >= kMaximumWidth) {
+    return {};
   }
-  return negative ? -result : result;
+  return negative ? -static_cast<int>(result) : static_cast<int>(result);
 }
 
 }  // namespace ln0813::detail
