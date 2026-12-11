@@ -90,6 +90,7 @@
 #include "rules/undeclared_design.h"
 #include "rules/void_cast_of_void_function.h"
 #include "rules/wildcard_equality_operator.h"
+#include "rules/wildcard_index_forbidden.h"
 #include "rules/wildcard_inequality_operator.h"
 constexpr const char* DefaultConfigFileName = ".verihogg-lint";
 
@@ -254,6 +255,10 @@ const auto allRules = std::to_array<Rule>({
      .description =
          "Instance  of checker is not allowed in procedural code of checker",
      .check = CheckIllegalCheckerInstance},
+    {.idName = "WILDCARD_INDEX_FORBIDDEN",
+     .description = "Do not use the wildcard (*) index. This can have a "
+                    "performance impact",
+     .check = CheckWildcardIndexForbidden},
 });
 
 constexpr size_t AllRulesSize = allRules.size();

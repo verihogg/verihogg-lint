@@ -210,3 +210,25 @@ target_include_directories(checker_checks_test
 
 gtest_discover_tests(cli_test)
 gtest_discover_tests(checker_checks_test)
+
+set(PERFORMANCE_CHECK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/PerformanceChecks")
+
+add_executable(performance_checks_test $<TARGET_OBJECTS:verihoggLintLib> performance_checks_test.cpp)
+
+target_link_libraries(performance_checks_test PUBLIC verihoggLintLib)
+target_link_libraries(performance_checks_test PUBLIC gtest gtest_main)
+target_link_libraries(performance_checks_test PUBLIC ${GTEST_LIBRARY})
+
+target_include_directories(performance_checks_test
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/linter/include>
+    ${SURELOG_INCLUDE_DIR}
+    ${GTEST_INCLUDE_DIR}
+)
+
+target_compile_definitions(performance_checks_test PRIVATE
+  VERIHOGG_TEST_PERFORMANCE_ROOT="${PERFORMANCE_CHECK_ROOT}"
+)
+
+gtest_discover_tests(performance_checks_test)
