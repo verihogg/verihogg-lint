@@ -219,9 +219,9 @@
 
 - `SELF_ASSIGNMENT`
   Do not assign a variable to itself using structurally identical references.
-  See [scope and limitations](../linter/src/rules/self_assignment.md)
+  See [scope and limitations](self_assignment.md)
 
 - `DUPLICATE_ASSIGNMENT_PATTERN_KEY`
   No duplicate structure/array assignment pattern keys. Supported constant
   indices are compared numerically when the target index context is resolved.
-  See [scope and limitations](../linter/src/rules/duplicate_assignment_pattern_key.md)
+  See [scope and limitations](duplicate_assignment_pattern_key.md)
