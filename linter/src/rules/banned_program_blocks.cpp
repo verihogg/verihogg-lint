@@ -28,7 +28,14 @@ void CheckBannedProgramBlocks(const SL::FileContent* fileContent,
 
   for (SL::NodeId const kProgramId : fileContent->sl_collect_all(
            kRoot, SL::VObjectType::paProgram_declaration)) {
-    std::string const kProgramName = GetStringConst(fileContent, kProgramId);
+    SL::NodeId kHeader =
+        fileContent->sl_get(kProgramId, SL::VObjectType::paProgram_ansi_header);
+    if (!kHeader) {
+      kHeader = fileContent->sl_get(kProgramId,
+                                    SL::VObjectType::paProgram_nonansi_header);
+    }
+    std::string const kProgramName =
+        kHeader ? GetStringConst(fileContent, kHeader) : std::string{};
     ReportError(fileContent, kProgramId, kProgramName,
                 verihogg_lint::LINT_BANNED_PROGRAM_BLOCKS, errors, symbols);
   }

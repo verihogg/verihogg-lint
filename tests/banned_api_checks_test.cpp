@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "main/lint_rules.h"
 #include "rules/banned_display_write_tasks.h"
@@ -29,14 +30,24 @@ auto basePath() -> fs::path {
 }
 
 auto compileFile(const fs::path& path, SL::SymbolTable* symbols,
-                 SL::ErrorContainer* errors)
+                 SL::ErrorContainer* errors,
+                 const std::vector<std::string>& extra = {})
     -> std::pair<SL::Design*, SL::FileContent*> {
   auto clp =
       std::make_unique<SL::CommandLineParser>(errors, symbols, false, false);
   InitCommandLineParser(clp.get());
-  std::string path_str = path.string();
-  std::array<const char*, 2> argv = {"", path_str.c_str()};
-  if (!clp->parseCommandLine(2, argv.data())) {
+  std::vector<std::string> args;
+  args.emplace_back("");
+  args.push_back(path.string());
+  for (const auto& arg : extra) {
+    args.push_back(arg);
+  }
+  std::vector<const char*> argv;
+  argv.reserve(args.size());
+  for (const auto& arg : args) {
+    argv.push_back(arg.c_str());
+  }
+  if (!clp->parseCommandLine(static_cast<int>(argv.size()), argv.data())) {
     return {nullptr, nullptr};
   }
   auto compiler = start_compiler(clp.get());
@@ -69,14 +80,16 @@ void expectNoErrors(
 
 void expectError(const fs::path& dir, verihogg_lint::LintIdEnum expected,
                  const std::function<void(SL::FileContent*, SL::ErrorContainer*,
-                                          SL::SymbolTable*)>& check) {
+                                          SL::SymbolTable*)>& check,
+                 const std::vector<std::string>& extra = {}) {
   for (auto& entry : fs::directory_iterator(dir)) {
     if (!entry.is_regular_file()) {
       continue;
     }
     auto symbols = std::make_unique<SL::SymbolTable>();
     auto errors = std::make_unique<SL::ErrorContainer>(symbols.get());
-    auto [design, fc] = compileFile(entry.path(), symbols.get(), errors.get());
+    auto [design, fc] =
+        compileFile(entry.path(), symbols.get(), errors.get(), extra);
     ASSERT_NE(design, nullptr);
     check(fc, errors.get(), symbols.get());
     errors->printMessages();
@@ -153,7 +166,55 @@ TEST(BannedVoid, RaiseError) {
               verihogg_lint::LINT_BANNED_VOID, CheckBannedVoid);
 }
 
+TEST(BannedVoid, RaiseErrorInclude) {
+  const fs::path dir = basePath() / "BannedVoid" / "RaiseErrorInclude";
+  expectError(dir, verihogg_lint::LINT_BANNED_VOID, CheckBannedVoid,
+              {"+incdir+" + dir.string()});
+}
+
+TEST(BannedVoid, ReportsEveryIncludedFile) {
+  const fs::path dir = basePath() / "BannedVoid" / "RaiseErrorCollision";
+  auto symbols = std::make_unique<SL::SymbolTable>();
+  auto errors = std::make_unique<SL::ErrorContainer>(symbols.get());
+  auto [design, fc] = compileFile(dir / "top.sv", symbols.get(), errors.get(),
+                                  {"+incdir+" + dir.string()});
+  ASSERT_NE(design, nullptr);
+  CheckBannedVoid(fc, errors.get(), symbols.get());
+  int count = 0;
+  for (const auto& err : errors->getErrors()) {
+    if (static_cast<int>(err.getType()) ==
+        static_cast<int>(verihogg_lint::LINT_BANNED_VOID)) {
+      ++count;
+    }
+  }
+  EXPECT_EQ(count, 2);
+}
+
+TEST(BannedProgramBlocks, ReportsProgramName) {
+  const fs::path path =
+      basePath() / "BannedProgramBlocks" / "RaiseError" / "case0.sv";
+  auto symbols = std::make_unique<SL::SymbolTable>();
+  auto errors = std::make_unique<SL::ErrorContainer>(symbols.get());
+  auto [design, fc] = compileFile(path, symbols.get(), errors.get());
+  ASSERT_NE(design, nullptr);
+  CheckBannedProgramBlocks(fc, errors.get(), symbols.get());
+  bool foundNamed = false;
+  for (const auto& err : errors->getErrors()) {
+    if (static_cast<int>(err.getType()) !=
+        static_cast<int>(verihogg_lint::LINT_BANNED_PROGRAM_BLOCKS)) {
+      continue;
+    }
+    const auto& locations = err.getLocations();
+    if (!locations.empty() &&
+        symbols->getSymbol(locations.front().m_object) == "my_program") {
+      foundNamed = true;
+    }
+  }
+  EXPECT_TRUE(foundNamed);
+}
+
 auto main(int argc, char** argv) -> int {
+  verihogg_lint::RegisterLintRules();
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
