@@ -210,3 +210,47 @@ target_include_directories(checker_checks_test
 
 gtest_discover_tests(cli_test)
 gtest_discover_tests(checker_checks_test)
+
+set(INTERFACE_CHECK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/InterfaceChecks")
+
+add_executable(interface_checks_test $<TARGET_OBJECTS:verihoggLintLib> interface_checks_test.cpp)
+
+target_link_libraries(interface_checks_test PUBLIC verihoggLintLib)
+target_link_libraries(interface_checks_test PUBLIC gtest gtest_main)
+target_link_libraries(interface_checks_test PUBLIC ${GTEST_LIBRARY})
+
+target_include_directories(interface_checks_test
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/linter/include>
+    ${SURELOG_INCLUDE_DIR}
+    ${GTEST_INCLUDE_DIR}
+)
+
+target_compile_definitions(interface_checks_test PRIVATE
+  VERIHOGG_TEST_INTERFACE_ROOT="${INTERFACE_CHECK_ROOT}"
+)
+
+gtest_discover_tests(interface_checks_test)
+
+set(IPC_CHECK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/IPCChecks")
+
+add_executable(ipc_checks_test $<TARGET_OBJECTS:verihoggLintLib> ipc_checks_test.cpp)
+
+target_link_libraries(ipc_checks_test PUBLIC verihoggLintLib)
+target_link_libraries(ipc_checks_test PUBLIC gtest gtest_main)
+target_link_libraries(ipc_checks_test PUBLIC ${GTEST_LIBRARY})
+
+target_include_directories(ipc_checks_test
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/linter/include>
+    ${SURELOG_INCLUDE_DIR}
+    ${GTEST_INCLUDE_DIR}
+)
+
+target_compile_definitions(ipc_checks_test PRIVATE
+  VERIHOGG_TEST_IPC_ROOT="${IPC_CHECK_ROOT}"
+)
+
+gtest_discover_tests(ipc_checks_test)

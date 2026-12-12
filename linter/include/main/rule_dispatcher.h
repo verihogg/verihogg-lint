@@ -20,6 +20,7 @@
 #include "rules/assignment_pattern_values.h"
 #include "rules/circular_inheritance.h"
 #include "rules/class_variable_lifetime.h"
+#include "rules/clocking_block_named.h"
 #include "rules/concatenation_multiplier.h"
 #include "rules/constraint_implemention_scope.h"
 #include "rules/covergroup_expression.h"
@@ -79,6 +80,7 @@
 #include "rules/scalar_assignment_pattern.h"
 #include "rules/select_in_event_control.h"
 #include "rules/select_in_weight.h"
+#include "rules/semaphore_extend.h"
 #include "rules/system_function_arguments.h"
 #include "rules/target_unpacked_array_concatenation.h"
 #include "rules/task_implemention_scope.h"
@@ -89,6 +91,7 @@
 #include "rules/undeclared_configuration.h"
 #include "rules/undeclared_design.h"
 #include "rules/void_cast_of_void_function.h"
+#include "rules/wait_order_forbidden.h"
 #include "rules/wildcard_equality_operator.h"
 #include "rules/wildcard_inequality_operator.h"
 constexpr const char* DefaultConfigFileName = ".verihogg-lint";
@@ -254,6 +257,15 @@ const auto allRules = std::to_array<Rule>({
      .description =
          "Instance  of checker is not allowed in procedural code of checker",
      .check = CheckIllegalCheckerInstance},
+    {.idName = "CLOCKING_BLOCK_NAMED",
+     .description = "A clocking block must be named",
+     .check = CheckClockingBlockNamed},
+    {.idName = "SEMAPHORE_EXTEND",
+     .description = "Do not extend the semaphore class",
+     .check = CheckSemaphoreExtend},
+    {.idName = "WAIT_ORDER_FORBIDDEN",
+     .description = "The wait_order() method is not allowed",
+     .check = CheckWaitOrderForbidden},
 });
 
 constexpr size_t AllRulesSize = allRules.size();
