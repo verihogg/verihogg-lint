@@ -15,20 +15,32 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include "config/lint_config.h"
+#include "config/normalize.h"
 
 namespace SL = SURELOG;
 
 namespace {
+
+static thread_local std::map<std::string, lint::config::CheckConfig>
+    g_current_checks;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 auto GetYamlConfig(const std::filesystem::path& configFile) -> YAML::Node {
+  static bool g_warned_no_config = false;
+
   if (!configFile.empty() && std::filesystem::exists(configFile)) {
     try {
       return YAML::LoadFile(configFile);
     } catch (const std::exception& e) {
-      std::cerr << "Bad config file" << "\n";
+      std::cerr << "Bad config file: " << e.what() << "\n";
       return YAML::Node{};
     }
   }
@@ -38,7 +50,10 @@ auto GetYamlConfig(const std::filesystem::path& configFile) -> YAML::Node {
 
   while (!std::filesystem::exists(currentDir / configPath)) {
     if (currentDir.parent_path() == currentDir) {
-      std::cerr << "No config file" << "\n";
+      if (!g_warned_no_config) {
+        std::cerr << "No config file\n";
+        g_warned_no_config = true;
+      }
       return YAML::Node{};
     }
     currentDir = currentDir.parent_path();
@@ -47,7 +62,7 @@ auto GetYamlConfig(const std::filesystem::path& configFile) -> YAML::Node {
   try {
     return YAML::LoadFile(currentDir / configPath);
   } catch (const std::exception& e) {
-    std::cerr << "Bad config file" << "\n";
+    std::cerr << "Bad config file: " << e.what() << "\n";
     return YAML::Node{};
   }
 }
@@ -74,7 +89,7 @@ auto BuildSetOfAllSelectedRules() -> std::unordered_set<std::string_view> {
   return set;
 }
 
-auto BuildSetOfSelectedRules(const std::filesystem::path& configFile)
+auto BuildSetOfSelectedRulesLegacy(const std::filesystem::path& configFile)
     -> std::unordered_set<std::string_view> {
   std::unordered_set<std::string_view> set;
   const auto yaml = GetYamlConfig(configFile);
@@ -89,7 +104,113 @@ auto BuildSetOfSelectedRules(const std::filesystem::path& configFile)
   return set;
 }
 
+auto BuildNormalizedNameIndex()
+    -> std::unordered_map<std::string, std::string_view> {
+  std::unordered_map<std::string, std::string_view> m;
+  auto addAll = [&m](const auto& rules) {
+    for (const auto& r : rules) {
+      m.emplace(lint::config::normalizeName(r.idName), r.idName);
+    }
+  };
+  addAll(RuleInfo::allRules);
+  addAll(RuleInfo::fixableRules);
+  addAll(RuleInfo::globalRules);
+  addAll(RuleInfo::fixableGlobalRules);
+  addAll(RuleInfo::uhdmRules);
+  return m;
+}
+
+auto EnabledRulesForProfile(std::string_view profile)
+    -> std::unordered_set<std::string_view> {
+  std::unordered_set<std::string_view> out;
+  auto addAll = [&out](const auto& rules) {
+    for (const auto& r : rules) {
+      out.insert(r.idName);
+    }
+  };
+
+  if (profile == "relaxed") {
+    auto addRelaxed = [&out](const auto& rules) {
+      for (const auto& r : rules) {
+        if (std::string_view(r.idName).find("DUPLICATE") !=
+            std::string_view::npos) {
+          out.insert(r.idName);
+        }
+      }
+    };
+    addRelaxed(RuleInfo::allRules);
+    addRelaxed(RuleInfo::fixableRules);
+    addRelaxed(RuleInfo::globalRules);
+    addRelaxed(RuleInfo::fixableGlobalRules);
+    addRelaxed(RuleInfo::uhdmRules);
+  } else {
+    addAll(RuleInfo::allRules);
+    addAll(RuleInfo::fixableRules);
+    addAll(RuleInfo::globalRules);
+    addAll(RuleInfo::fixableGlobalRules);
+    addAll(RuleInfo::uhdmRules);
+  }
+  return out;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+auto BuildSetOfSelectedRulesForFile(const std::filesystem::path& configFile,
+                                    const std::filesystem::path& sourceFile)
+    -> std::unordered_set<std::string_view> {
+  try {
+    std::optional<std::filesystem::path> explicit_cfg;
+    if (!configFile.empty()) {
+      explicit_cfg = configFile;
+    }
+
+    lint::config::LintConfigResolver resolver(explicit_cfg);
+    const auto cfg = resolver.resolve(sourceFile);
+
+    g_current_checks = cfg.checks;
+
+    if (lint::config::isPathExcluded(cfg.defaults, sourceFile)) {
+      return {};
+    }
+
+    if (!explicit_cfg.has_value() && !cfg.profile && cfg.checks.empty()) {
+      return BuildSetOfSelectedRulesLegacy(configFile);
+    }
+
+    auto set = cfg.profile ? EnabledRulesForProfile(*cfg.profile)
+                           : BuildSetOfAllSelectedRules();
+
+    const auto name_index = BuildNormalizedNameIndex();
+    for (const auto& [name, cc] : cfg.checks) {
+      if (!cc.enabled) {
+        continue;
+      }
+      if (auto it = name_index.find(lint::config::normalizeName(name));
+          it != name_index.end()) {
+        if (*cc.enabled) {
+          set.insert(it->second);
+        } else {
+          set.erase(it->second);
+        }
+      }
+    }
+    return set;
+  } catch (const std::exception& e) {
+    std::cerr << "Error building rule set: " << e.what() << "\n";
+  }
+
+  return BuildSetOfSelectedRulesLegacy(configFile);
+}
+
 }  // namespace
+
+auto GetCurrentRuleConfig(std::string_view rule_name)
+    -> const lint::config::CheckConfig* {
+  if (auto it = g_current_checks.find(std::string(rule_name));
+      it != g_current_checks.end()) {
+    return &it->second;
+  }
+  return nullptr;
+}
 
 static void CommitDiags(std::vector<LintDiagnostic>& diags,
                         std::string_view ruleName, AutofixContext* autofix) {
@@ -170,7 +291,6 @@ static void RunFixableRulesOnFile(
                 << "] threw unknown exception; skipping\n";
       continue;
     }
-
     CommitDiags(diags, rule.idName, autofix);
   }
 }
@@ -222,12 +342,18 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
                          SL::ErrorContainer* errors, SL::SymbolTable* symbols,
                          const std::filesystem::path& configFile,
                          AutofixContext* autofix,
-                         std::optional<std::filesystem::path> uvmDir) {
+                         std::optional<std::filesystem::path> uvmDir,
+                         std::filesystem::path globalConfigDir) {
   if (design == nullptr) {
     return;
   }
 
-  auto kRuleSet = BuildSetOfSelectedRules(configFile);
+  if (globalConfigDir.empty()) {
+    globalConfigDir = std::filesystem::current_path();
+  }
+
+  const auto kGlobalRuleSet =
+      BuildSetOfSelectedRulesForFile(configFile, globalConfigDir);
 
   for (auto& [name, fileContent] : design->getAllFileContents()) {
     if (fileContent == nullptr) {
@@ -242,21 +368,29 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
         continue;
       }
     }
-    RunAllRules(fileContent, errors, symbols, kRuleSet);
-    RunFixableRulesOnFile(fileContent, errors, symbols, kRuleSet, autofix);
+
+    const auto fileRuleSet = BuildSetOfSelectedRulesForFile(
+        configFile, SL::FileSystem::getInstance()->toPath(name));
+
+    RunAllRules(fileContent, errors, symbols, fileRuleSet);
+    RunFixableRulesOnFile(fileContent, errors, symbols, fileRuleSet, autofix);
   }
 
+  BuildSetOfSelectedRulesForFile(configFile, globalConfigDir);
+
   for (const auto& rule : RuleInfo::globalRules) {
-    if (kRuleSet.find(rule.idName) == kRuleSet.end() && rule.check != nullptr) {
+    if (kGlobalRuleSet.find(rule.idName) == kGlobalRuleSet.end() &&
+        rule.check != nullptr) {
       continue;
     }
     rule.check(design, errors, symbols);
   }
 
-  RunFixableGlobalRules(design, errors, symbols, kRuleSet, autofix);
+  RunFixableGlobalRules(design, errors, symbols, kGlobalRuleSet, autofix);
 
   for (const auto& rule : RuleInfo::uhdmRules) {
-    if (kRuleSet.find(rule.idName) == kRuleSet.end() && rule.check != nullptr) {
+    if (kGlobalRuleSet.find(rule.idName) == kGlobalRuleSet.end() &&
+        rule.check != nullptr) {
       continue;
     }
     rule.check(uhdmDesign, errors, symbols);

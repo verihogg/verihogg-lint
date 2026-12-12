@@ -103,6 +103,13 @@ find_library(YAMLCPP_LIBRARY
   PATH_SUFFIXES lib lib64
 )
 
+# [ADDED] valijson — header-only, должен быть в buildInputs (flake.nix)
+find_path(VALIJSON_INCLUDE_DIR
+  NAMES valijson/schema.hpp
+  HINTS ${VALIJSON_ROOT} ENV VALIJSON_ROOT
+  PATH_SUFFIXES include
+)
+
 if(NOT SURELOG_INCLUDE_DIR OR NOT SURELOG_LIBRARY)
   message(FATAL_ERROR
     "Surelog was not found. Install Surelog and set SURELOG_ROOT (or pass -DSURELOG_ROOT=<prefix>).")
@@ -138,6 +145,13 @@ if(NOT YAMLCPP_INCLUDE_DIR OR NOT YAMLCPP_LIBRARY)
     "yaml-cpp was not found. Install yaml-cpp and set YAMLCPP_ROOT (or pass -DYAMLCPP_ROOT=<prefix>).")
 endif()
 
+# [ADDED] valijson check
+if(NOT VALIJSON_INCLUDE_DIR)
+  message(FATAL_ERROR
+    "valijson headers were not found. Add `valijson` to buildInputs in flake.nix, "
+    "or pass -DVALIJSON_ROOT=<prefix>.")
+endif()
+
 enable_testing()
 add_subdirectory(tests)
 
@@ -153,6 +167,7 @@ set(LINTER_SRC
     linter/src/utils/module_utils.cpp
     linter/src/utils/class_scope_utils.cpp
     linter/src/utils/init.cpp
+    linter/src/config/lint_config.cpp
     linter/src/rules/class_variable_lifetime.cpp
     linter/src/rules/dpi_decl_string.cpp
     linter/src/rules/fatal_rule.cpp
@@ -245,7 +260,11 @@ target_link_libraries(verihoggLintLib PUBLIC ${UHDM_LIBRARY})
 target_link_libraries(verihoggLintLib PUBLIC ${CAPNP_LIBRARY})
 target_link_libraries(verihoggLintLib PUBLIC ${ANTLR_LIBRARY})
 target_link_libraries(verihoggLintLib PUBLIC ${ZLIB_LIBRARY})
-target_include_directories(verihoggLintLib PUBLIC linter/include)
+target_include_directories(verihoggLintLib PUBLIC
+  linter/include
+  ${YAMLCPP_INCLUDE_DIR}
+  ${VALIJSON_INCLUDE_DIR}
+)
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_options(verihoggLintLib PRIVATE -g -Og)
@@ -275,6 +294,7 @@ target_include_directories(${PROJECT_NAME}
     ${UHDM_INCLUDE_DIR}
     ${ANTLR_INCLUDE_DIR}
     ${YAMLCPP_INCLUDE_DIR}
+    ${VALIJSON_INCLUDE_DIR}
 )
 
 target_link_libraries(${PROJECT_NAME} PUBLIC verihoggLintLib)

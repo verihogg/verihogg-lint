@@ -11,6 +11,7 @@
 #include <optional>
 #include <string_view>
 
+#include "config/lint_config.h"
 #include "fix/replacement.h"
 #include "fix/source_manager.h"
 #include "main/lint_diagnostics.h"
@@ -91,6 +92,7 @@
 #include "rules/void_cast_of_void_function.h"
 #include "rules/wildcard_equality_operator.h"
 #include "rules/wildcard_inequality_operator.h"
+
 constexpr const char* DefaultConfigFileName = ".verihogg-lint";
 
 namespace RuleInfo {
@@ -433,8 +435,12 @@ struct AutofixContext {
   FixSourceManager* source_mgr = nullptr;
 };
 
+[[nodiscard]] auto GetCurrentRuleConfig(std::string_view rule_name)
+    -> const lint::config::CheckConfig*;
+
 void RunAllRulesOnDesign(
     SURELOG::Design* design, const vpiHandle& uhdmDesign,
     SURELOG::ErrorContainer* errors, SURELOG::SymbolTable* symbols,
     const std::filesystem::path& configFile, AutofixContext* autofix = nullptr,
-    std::optional<std::filesystem::path> uvmDir = std::nullopt);
+    std::optional<std::filesystem::path> uvmDir = std::nullopt,
+    std::filesystem::path globalConfigDir = {});
