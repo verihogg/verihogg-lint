@@ -3,7 +3,8 @@
 LN0812 compares direct references on the two sides of ordinary blocking,
 non-blocking and unmodified continuous assignments. It preserves member paths,
 index boundaries and the distinction between fixed, ascending indexed and
-descending indexed slices. Parenthesized references are accepted.
+descending indexed slices. Parenthesized references are accepted. For supported
+binary literals, the case of the base marker (`b` or `B`) is ignored.
 
 Simple selector names must resolve to the same value declaration. Supported
 declarations include variables, nets, module/interface ports, function/task

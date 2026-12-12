@@ -18,7 +18,30 @@ struct ReferenceComponent {
   std::string_view spelling;
   SL::NodeId declaration;
 
-  auto operator==(const ReferenceComponent&) const -> bool = default;
+  auto operator==(const ReferenceComponent& other) const -> bool {
+    if (type != other.type || declaration != other.declaration) {
+      return false;
+    }
+    if (spelling == other.spelling) {
+      return true;
+    }
+    if (type != SL::VObjectType::slIntConst ||
+        spelling.size() != other.spelling.size()) {
+      return false;
+    }
+    const auto base = spelling.find_first_of("bB");
+    if (base == std::string_view::npos) {
+      return false;
+    }
+    const auto prefix = spelling.substr(0, base);
+    const auto otherBase = other.spelling.at(base);
+    // The marker follows an apostrophe or an explicit sign marker.
+    return (prefix.ends_with('\'') || prefix.ends_with("'s") ||
+            prefix.ends_with("'S")) &&
+           (otherBase == 'b' || otherBase == 'B') &&
+           prefix == other.spelling.substr(0, base) &&
+           spelling.substr(base + 1) == other.spelling.substr(base + 1);
+  }
 };
 using ReferencePath = std::vector<ReferenceComponent>;
 
@@ -298,7 +321,7 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
 auto ReferenceType(SL::VObjectType type) -> SL::VObjectType {
   using enum SL::VObjectType;
   // Continuous and procedural lvalues use different wrappers for the same
-  // reference. Normalize only those wrappers, retaining selector boundaries.
+  // reference. Normalize equivalent wrappers, retaining selector boundaries.
   switch (type) {
     case paNet_lvalue:
       return paVariable_lvalue;
@@ -310,6 +333,11 @@ auto ReferenceType(SL::VObjectType type) -> SL::VObjectType {
       return paPart_select_range;
     case paConstant_indexed_range:
       return paIndexed_range;
+    // One-bit binary literals encode the value in the token type.
+    case paNumber_1TickB0:
+      return paNumber_1Tickb0;
+    case paNumber_1TickB1:
+      return paNumber_1Tickb1;
     default:
       return type;
   }
@@ -328,14 +356,13 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
       return false;
     }
   }
-  // Surelog represents exact one-bit binary literals as dedicated tokens.
-  // Preserve their types so zero and one remain distinct reference components.
+  if (kType == SL::VObjectType::paNumber_1Tickb0 ||
+      kType == SL::VObjectType::paNumber_1Tickb1) {
+    path.emplace_back(kType, "", SL::InvalidNodeId);
+    return true;
+  }
   if (kType == SL::VObjectType::slStringConst ||
-      kType == SL::VObjectType::slIntConst ||
-      kType == SL::VObjectType::paNumber_1Tickb0 ||
-      kType == SL::VObjectType::paNumber_1Tickb1 ||
-      kType == SL::VObjectType::paNumber_1TickB0 ||
-      kType == SL::VObjectType::paNumber_1TickB1) {
+      kType == SL::VObjectType::slIntConst) {
     auto declaration = SL::InvalidNodeId;
     if (insideIndex && kType == SL::VObjectType::slStringConst) {
       // A bare name may also be a no-argument function call. Require a
