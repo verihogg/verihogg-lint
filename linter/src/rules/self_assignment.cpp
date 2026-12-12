@@ -3,6 +3,7 @@
 #include <Surelog/Common/NodeId.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
 
+#include <map>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -44,6 +45,7 @@ struct ReferenceComponent {
   }
 };
 using ReferencePath = std::vector<ReferenceComponent>;
+using ScopeDeclarations = std::map<SL::NodeId, std::vector<SL::NodeId>>;
 
 // Walk lexical scopes whose simple value declarations can be identified in AST.
 // Class member/inheritance lookup remains outside this structural check.
@@ -242,11 +244,12 @@ auto FindStorageIndexDeclaration(const SL::FileContent* fileContent,
   return SL::InvalidNodeId;
 }
 
-auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
+auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node,
+                          ScopeDeclarations& declarationsByScope)
     -> SL::NodeId {
   const auto kName = fileContent->SymName(node);
   using enum SL::VObjectType;
-  const SL::VObjectTypeUnorderedSet declarationTypes = {
+  static const SL::VObjectTypeUnorderedSet kDeclarationTypes = {
       paFunction_body_declaration,
       paTask_body_declaration,
       paFunction_prototype,
@@ -264,8 +267,11 @@ auto FindIndexDeclaration(const SL::FileContent* fileContent, SL::NodeId node)
       paNet_decl_assignment};
   for (auto scope = FindIndexScope(fileContent, node); scope;
        scope = FindIndexScope(fileContent, scope)) {
-    const auto declarations =
-        fileContent->sl_collect_all(scope, declarationTypes);
+    auto [entry, inserted] = declarationsByScope.try_emplace(scope);
+    if (inserted) {
+      entry->second = fileContent->sl_collect_all(scope, kDeclarationTypes);
+    }
+    const auto& declarations = entry->second;
     // A local function/type must not fall through to an outer value of the
     // same name. In particular, bare no-argument calls are not pure indices.
     if (HasNonValueIndexName(fileContent, scope, kName, declarations)) {
@@ -347,7 +353,9 @@ auto ReferenceType(SL::VObjectType type) -> SL::VObjectType {
 // Wrapper nodes differ between lvalues and expressions; index boundaries
 // matter.
 auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
-                     ReferencePath& path, bool insideIndex = false) -> bool {
+                     ReferencePath& path,
+                     ScopeDeclarations& declarationsByScope,
+                     bool insideIndex = false) -> bool {
   const auto kType = ReferenceType(fileContent->Type(node));
   if (kType == SL::VObjectType::paVariable_lvalue) {
     const auto kBase = fileContent->Child(node);
@@ -371,7 +379,8 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
           SL::VObjectType::paPrimary_literal) {
         return false;
       }
-      declaration = FindIndexDeclaration(fileContent, node);
+      declaration =
+          FindIndexDeclaration(fileContent, node, declarationsByScope);
       if (!declaration) {
         return false;
       }
@@ -422,7 +431,7 @@ auto AppendReference(const SL::FileContent* fileContent, SL::NodeId node,
     if (kIsIndex) {
       path.emplace_back(SL::VObjectType::paBit_select, "[", SL::InvalidNodeId);
     }
-    if (!AppendReference(fileContent, child, path,
+    if (!AppendReference(fileContent, child, path, declarationsByScope,
                          insideIndex || kIsIndex || kIsRange)) {
       return false;
     }
@@ -448,6 +457,8 @@ void CheckSelfAssignment(const SL::FileContent* fileContent,
       SL::VObjectType::paNonblocking_assignment,
       SL::VObjectType::paNet_assignment,
       SL::VObjectType::paVariable_assignment};
+  // Node IDs are file-local. Keep the cache scoped to this check.
+  ScopeDeclarations declarationsByScope;
   for (const auto kAssignmentNode : fileContent->sl_collect_all(
            fileContent->getRootNode(), assignmentTypes)) {
     const auto kKind = fileContent->Type(kAssignmentNode);
@@ -485,8 +496,10 @@ void CheckSelfAssignment(const SL::FileContent* fileContent,
     ReferencePath rightPath;
     // Both paths are interpreted at this same lexical assignment site.
     // Do not equate aliases, different qualifications, or computed expressions.
-    if (AppendReference(fileContent, kLeftExpression, leftPath) &&
-        AppendReference(fileContent, rightExpression, rightPath) &&
+    if (AppendReference(fileContent, kLeftExpression, leftPath,
+                        declarationsByScope) &&
+        AppendReference(fileContent, rightExpression, rightPath,
+                        declarationsByScope) &&
         !leftPath.empty() && leftPath == rightPath) {
       ReportError(fileContent, kAssignmentNode, "",
                   verihogg_lint::LINT_SELF_ASSIGNMENT, errors, symbols);
