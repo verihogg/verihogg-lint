@@ -51,23 +51,28 @@ void CheckIncludeChain(const fs::path& filePath,
 
   if (isDirectInclude) {
     ASSERT_EQ(locations.size(), 2U);
-    EXPECT_EQ(FilenameOf(locations[0]), "legacy.vh");
-    EXPECT_EQ(FilenameOf(locations[1]), "main_with_include.sv");
-    EXPECT_EQ(locations[1].m_line, 1U);
+    const SL::Location& includedFile = locations.at(0);
+    const SL::Location& includeSite = locations.at(1);
+    EXPECT_EQ(FilenameOf(includedFile), "legacy.vh");
+    EXPECT_EQ(FilenameOf(includeSite), "main_with_include.sv");
+    EXPECT_EQ(includeSite.m_line, 1U);
 
-    const std::string context{symbols->getSymbol(locations[0].m_object)};
+    const std::string context{symbols->getSymbol(includedFile.m_object)};
     EXPECT_NE(context.find("main_with_include.sv:1"), std::string::npos);
     return;
   }
 
   ASSERT_EQ(locations.size(), 3U);
-  EXPECT_EQ(FilenameOf(locations[0]), "bad_transitive.vh");
-  EXPECT_EQ(FilenameOf(locations[1]), "mid_transitive.svh");
-  EXPECT_EQ(FilenameOf(locations[2]), "top_transitive.sv");
-  EXPECT_EQ(locations[1].m_line, 2U);
-  EXPECT_EQ(locations[2].m_line, 2U);
+  const SL::Location& includedFile = locations.at(0);
+  const SL::Location& directIncludeSite = locations.at(1);
+  const SL::Location& transitiveIncludeSite = locations.at(2);
+  EXPECT_EQ(FilenameOf(includedFile), "bad_transitive.vh");
+  EXPECT_EQ(FilenameOf(directIncludeSite), "mid_transitive.svh");
+  EXPECT_EQ(FilenameOf(transitiveIncludeSite), "top_transitive.sv");
+  EXPECT_EQ(directIncludeSite.m_line, 2U);
+  EXPECT_EQ(transitiveIncludeSite.m_line, 2U);
 
-  const std::string context{symbols->getSymbol(locations[0].m_object)};
+  const std::string context{symbols->getSymbol(includedFile.m_object)};
   const std::size_t topPosition = context.find("top_transitive.sv:2");
   const std::size_t midPosition = context.find("mid_transitive.svh:2");
   ASSERT_NE(topPosition, std::string::npos);
