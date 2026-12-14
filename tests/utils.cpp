@@ -1,3 +1,5 @@
+#include "utils.h"
+
 #include <Surelog/Library/Library.h>
 #include <gtest/gtest.h>
 
@@ -144,7 +146,8 @@ void CheckWithErrorsExpected(
     const fs::path& tests_path, verihogg_lint::LintIdEnum errorIdExpected,
     const std::unordered_set<SURELOG::ErrorDefinition::ErrorType>& ignoreList,
     const std::function<void(SL::Design*, SL::ErrorContainer*,
-                             SL::SymbolTable*)>& check_func) {
+                             SL::SymbolTable*)>& check_func,
+    const ErrorValidator& validator) {
   const std::vector<fs::path> paths = GetTestFilePaths(tests_path);
 
   for (auto& file_path : paths) {
@@ -172,6 +175,10 @@ void CheckWithErrorsExpected(
       ASSERT_EQ(type, errorIdExpected);
     }
     ASSERT_EQ(hasError, true);
+
+    if (validator) {
+      validator(file_path, errorVector, symbols.get());
+    }
   }
 }
 }  // namespace global
