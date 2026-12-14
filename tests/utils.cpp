@@ -1,3 +1,5 @@
+#include "utils.h"
+
 #include <Surelog/Library/Library.h>
 #include <gtest/gtest.h>
 
@@ -6,6 +8,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "Surelog/API/Surelog.h"
 #include "Surelog/CommandLine/CommandLineParser.h"
@@ -53,6 +56,16 @@ auto GetFileContentFromPath(const fs::path& path, SL::ErrorContainer* errors,
       GetDesignFromPath(path, errors, symbols)->getAllFileContents();
   return fileContentMap.at(0).second;
 }
+
+auto GetTestFilePaths(const fs::path& tests_path) -> std::vector<fs::path> {
+  std::vector<fs::path> paths;
+  for (const auto& entry : fs::directory_iterator{tests_path}) {
+    if (entry.is_regular_file()) {
+      paths.push_back(entry.path());
+    }
+  }
+  return paths;
+}
 }  // namespace
 
 namespace test {
@@ -61,8 +74,7 @@ void CheckWithNoErrorsExpected(
     const fs::path& tests_path,
     const std::function<void(const SL::FileContent*, SL::ErrorContainer*,
                              SL::SymbolTable*)>& check_func) {
-  std::vector<fs::path> paths(fs::directory_iterator{tests_path},
-                              fs::directory_iterator{});
+  const std::vector<fs::path> paths = GetTestFilePaths(tests_path);
 
   for (auto& file_path : paths) {
     std::cout << "TESTING FILE:" << file_path << '\n';
@@ -82,8 +94,7 @@ void CheckWithErrorsExpected(
     const std::unordered_set<SURELOG::ErrorDefinition::ErrorType>& ignoreList,
     const std::function<void(const SL::FileContent*, SL::ErrorContainer*,
                              SL::SymbolTable*)>& check_func) {
-  std::vector<fs::path> paths(fs::directory_iterator{tests_path},
-                              fs::directory_iterator{});
+  const std::vector<fs::path> paths = GetTestFilePaths(tests_path);
 
   for (auto& file_path : paths) {
     std::cout << "TESTING FILE:" << file_path << "\n";
@@ -116,8 +127,7 @@ void CheckWithNoErrorsExpected(
     const fs::path& tests_path,
     const std::function<void(SL::Design*, SL::ErrorContainer*,
                              SL::SymbolTable*)>& check_func) {
-  std::vector<fs::path> paths(fs::directory_iterator{tests_path},
-                              fs::directory_iterator{});
+  const std::vector<fs::path> paths = GetTestFilePaths(tests_path);
 
   for (auto& file_path : paths) {
     std::cout << "TESTING FILE:" << file_path << '\n';
@@ -136,9 +146,9 @@ void CheckWithErrorsExpected(
     const fs::path& tests_path, verihogg_lint::LintIdEnum errorIdExpected,
     const std::unordered_set<SURELOG::ErrorDefinition::ErrorType>& ignoreList,
     const std::function<void(SL::Design*, SL::ErrorContainer*,
-                             SL::SymbolTable*)>& check_func) {
-  std::vector<fs::path> paths(fs::directory_iterator{tests_path},
-                              fs::directory_iterator{});
+                             SL::SymbolTable*)>& check_func,
+    const ErrorValidator& validator) {
+  const std::vector<fs::path> paths = GetTestFilePaths(tests_path);
 
   for (auto& file_path : paths) {
     std::cout << "TESTING FILE:" << file_path << "\n";
@@ -165,6 +175,10 @@ void CheckWithErrorsExpected(
       ASSERT_EQ(type, errorIdExpected);
     }
     ASSERT_EQ(hasError, true);
+
+    if (validator) {
+      validator(file_path, errorVector, symbols.get());
+    }
   }
 }
 }  // namespace global
