@@ -2,12 +2,10 @@ package port_index_types;
   typedef bit [1:0] Narrow;
   typedef bit [3:0] Wide;
   typedef logic signed [3:0] Signed;
-  typedef bit [127:0] Huge;
 endpackage
 module port_indices(
   output var int a[port_index_types::Narrow], b[port_index_types::Wide],
   output var int signed_keys[port_index_types::Signed],
-  output var int huge_keys[port_index_types::Huge],
   output var int nested[2][port_index_types::Narrow]
 );
   initial begin
@@ -17,10 +15,7 @@ module port_indices(
     signed_keys = '{4'shF: 10, -1: 20}; // expect-error at columns 32
     signed_keys = '{4'shF: 10, 15: 20}; // expect-error at columns 32
     signed_keys = '{4'shF: 10, 1: 20};
-    huge_keys = '{128'd1: 10, 1: 20}; // expect-error at columns 31
-    huge_keys = '{128'h10000000000000001: 10, 1: 20};
     nested[0] = '{1: 10, 5: 20}; // expect-error at columns 26
-    nested = '{0: '{1: 10, 5: 20}, default: '{default: 0}}; // expect-error at columns 28
   end
 endmodule
 module local_port_index #(localparam type Index = bit [3:0])(

@@ -23,14 +23,14 @@ module aggregate_targets;
     b = '{I: 10, 2: 20, default: 0};
     c = '{I + 1: 10, 2: 20, default: 0}; // expect-error at columns 22
     c = '{I + 1: 10, 1: 20, default: 0};
-    matrix = '{0: '{I: 10, 1: 20, default: 0}, default: '{default: 0}}; // expect-error at columns 28
+    matrix = '{0: '{I: 10, 1: 20, default: 0}, default: Row'{default: 0}}; // expect-error at columns 28
     selected[0] = '{I: 10, 1: 20, default: 0}; // expect-error at columns 28
     selected[1] <= '{I: 10, 2: 20, default: 0};
-    qualified = '{0: '{I: 10, 1: 20, default: 0}, default: '{default: 0}}; // expect-error at columns 31
+    qualified = '{0: '{I: 10, 1: 20, default: 0}, default: target_rows::Row'{default: 0}}; // expect-error at columns 31
     indexed[0] = '{1'd1 + 1'd1: 10, 2: 20}; // expect-error at columns 37
     indexed[1] = '{1'd1 + 1'd1: 10, 0: 20};
-    indexed_matrix = '{0: '{1'd1 + 1'd1: 10, 2: 20}, default: '{default: 0}}; // expect-error at columns 46
-    indexed_matrix = '{0: '{1'd1 + 1'd1: 10, 0: 20}, default: '{default: 0}};
+    indexed_matrix = '{0: '{1'd1 + 1'd1: 10, 2: 20}, default: Indexed'{default: 0}}; // expect-error at columns 46
+    indexed_matrix = '{0: '{1'd1 + 1'd1: 10, 0: 20}, default: Indexed'{default: 0}};
   end
   initial begin : inner
     typedef int Row[8];

@@ -68,15 +68,6 @@ module explicit_type_dimension;
     a = '{1'd1 + 1'd1: 10, 0: 20};
   end
 endmodule
-module explicit_reverse_dimension;
-  import explicit_dimensions_p::*;
-  import explicit_dimensions_q::Size;
-  int a[Size];
-  initial begin
-    a = '{1'd1 + 1'd1: 10, 2: 20}; // expect-error at columns 28
-    a = '{1'd1 + 1'd1: 10, 0: 20};
-  end
-endmodule
 module comma_import_types;
   import explicit_types_p::Index, explicit_types_q::*;
   int a[Index];

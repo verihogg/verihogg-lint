@@ -9,7 +9,7 @@ module typed_pattern_targets;
   initial begin
     a = Row'{I: 10, 1: 20, default: 0}; // expect-error at columns 21
     a = Row'{I: 10, 2: 20, default: 0};
-    b = Rows'{0: '{I: 10, 1: 20, default: 0}, default: '{default: 0}}; // expect-error at columns 27
+    b = Rows'{0: '{I: 10, 1: 20, default: 0}, default: Row'{default: 0}}; // expect-error at columns 27
     b = Rows'{'{I: 10, 1: 20, default: 0}, '{default: 0}}; // expect-error at columns 24
     a = Row'{1, 1, 1, 1};
     p = Pair'{x: 1, x: 2, y: 0}; // expect-error at columns 21

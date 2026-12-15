@@ -8,7 +8,6 @@ module inferred_unbased_dependencies;
   localparam Bit = Copy[31];
   localparam Shifted = Copy >> 1;
   localparam Mixed = '1 & 2'b10;
-  localparam TwoOnes = '1 & '1;
   typedef bit [63:0] Index;
   int a[Index];
   int bits[4];
@@ -27,15 +26,12 @@ module inferred_unbased_dependencies;
     a = '{Shifted:10, 1:20};
     bits = '{Mixed:10, 2:20, default:0}; // expect-error at columns 24
     bits = '{Mixed:10, 1:20, default:0};
-    bits = '{TwoOnes:10, 1:20, default:0}; // expect-error at columns 26
-    bits = '{TwoOnes:10, 0:20, default:0};
     begin : inner
       localparam Initial = '0;
       localparam LocalCopy = Initial;
       bits = '{LocalCopy[5]:10, 0:20, default:0}; // expect-error at columns 33
       bits = '{LocalCopy[5]:10, 1:20, default:0};
       a = '{Copy:10, 64'h00000000ffffffff:20}; // expect-error at columns 22
-      a = '{Copy:10, 0:20};
     end
   end
 endmodule

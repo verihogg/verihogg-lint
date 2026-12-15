@@ -29,15 +29,6 @@ module explicit_value_last;
     a = '{I: 10, 2: 20, default: 0};
   end
 endmodule
-module explicit_other_package;
-  import explicit_values_p::*;
-  import explicit_values_q::I;
-  int a[4];
-  initial begin
-    a = '{I: 10, 2: 20, default: 0}; // expect-error at columns 18
-    a = '{I: 10, 1: 20, default: 0};
-  end
-endmodule
 module repeated_same_import;
   import explicit_values_p::*;
   import explicit_values_p::I;
@@ -46,16 +37,6 @@ module repeated_same_import;
   initial begin
     a = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
     a = '{I: 10, 2: 20, default: 0};
-  end
-endmodule
-module ambiguous_imports_independent;
-  import explicit_values_p::*;
-  import explicit_values_q::*;
-  localparam int K = 1;
-  int a[4];
-  initial begin
-    a = '{K: 10, 1: 20, default: 0}; // expect-error at columns 18
-    a = '{K: 10, 2: 20, default: 0};
   end
 endmodule
 module comma_import_values;

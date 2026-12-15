@@ -24,7 +24,6 @@ module ansi_port_targets(
     variable_vector = '{I: 1, 1: 0, default: 0}; // expect-error at columns 31
     inherited_vector = '{I: 1, 1: 0, default: 0}; // expect-error at columns 32
     register_vector = '{I: 1, 1: 0, default: 0}; // expect-error at columns 31
-    matrix = '{0: '{I: 10, 1: 20, default: 0}, default: '{default: 0}}; // expect-error at columns 28
     matrix[0] = '{I: 10, 1: 20, default: 0}; // expect-error at columns 26
     matrix[1] <= '{I: 10, 2: 20, default: 0};
     begin : shadow

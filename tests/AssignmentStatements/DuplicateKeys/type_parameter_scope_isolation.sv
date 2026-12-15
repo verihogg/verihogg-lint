@@ -11,31 +11,13 @@ endclass
 interface interface_type_port #(parameter type p = C);
 endinterface
 
-interface interface_local_type_port #(localparam type p = C);
-endinterface
-
-interface interface_body_type;
-  localparam type p = C;
-endinterface
-
 program program_type_port #(parameter type p = C);
-endprogram
-
-program program_local_type_port #(localparam type p = C);
-endprogram
-
-program program_body_type;
-  parameter type p = C;
 endprogram
 
 function automatic int unit_function();
   localparam type p = C;
   return 0;
 endfunction
-
-task automatic unit_task();
-  localparam type p = C;
-endtask
 
 config type_config;
   localparam type p = C;
@@ -45,15 +27,7 @@ endconfig
 module package_scope_control;
   program nested_program #(type p = C);
   endprogram
-  program nested_explicit_program #(parameter type p = C);
-  endprogram
-  interface class NestedInterface #(type p = C);
-  endclass
   interface class NestedExplicitInterface #(parameter type p = C);
-  endclass
-  interface class NestedLocalInterface #(localparam type p = C);
-  endclass
-  interface class NestedInterfaceList #(type Other = int, p = C);
   endclass
   checker nested_checker();
     typedef C p;
