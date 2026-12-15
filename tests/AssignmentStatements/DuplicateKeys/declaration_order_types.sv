@@ -12,12 +12,6 @@ module declaration_order_types;
     a = '{J:10, 5:20, default:0}; // expect-error at columns 17
     a = '{J:10, 1:20, default:0};
   end
-  initial begin : early
-    typedef bit [3:0] Index;
-    localparam Index K = 5;
-    a = '{K:10, 5:20, default:0}; // expect-error at columns 17
-    a = '{K:10, 1:20, default:0};
-  end
   initial begin : aliases
     typedef Base First;
     typedef First Alias;

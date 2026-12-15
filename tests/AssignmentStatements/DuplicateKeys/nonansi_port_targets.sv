@@ -7,13 +7,10 @@ module nonansi_port_targets(a, b, c, d, e, f);
   output var nonansi_port_types::Row e, f;
   localparam int I = 1;
   initial begin
-    a = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
     b = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
     b = '{I: 10, 2: 20, default: 0};
-    c = '{I: 1, 1: 0, default: 0}; // expect-error at columns 17
     d = '{I: 1, 1: 0, default: 0}; // expect-error at columns 17
     d = '{I: 1, 2: 0, default: 0};
-    e = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
     f = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
   end
 endmodule

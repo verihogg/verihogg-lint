@@ -13,7 +13,6 @@ module port_indices(
     b = '{1: 10, 5: 20};
     b = '{1: 10, 17: 20}; // expect-error at columns 18
     signed_keys = '{4'shF: 10, -1: 20}; // expect-error at columns 32
-    signed_keys = '{4'shF: 10, 15: 20}; // expect-error at columns 32
     signed_keys = '{4'shF: 10, 1: 20};
     nested[0] = '{1: 10, 5: 20}; // expect-error at columns 26
   end

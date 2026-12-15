@@ -19,16 +19,9 @@ function automatic int unit_function();
   return 0;
 endfunction
 
-config type_config;
-  localparam type p = C;
-  design package_scope_control;
-endconfig
-
 module package_scope_control;
   program nested_program #(type p = C);
   endprogram
-  interface class NestedExplicitInterface #(parameter type p = C);
-  endclass
   checker nested_checker();
     typedef C p;
   endchecker

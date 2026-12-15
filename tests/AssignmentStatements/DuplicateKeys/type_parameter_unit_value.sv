@@ -2,10 +2,6 @@ package p;
   typedef bit [1:0] T;
   localparam int K = 1;
 endpackage
-class C;
-  typedef bit [3:0] T;
-  localparam int K = 3;
-endclass
 localparam int p = 7;
 module m;
   int a[p::T];

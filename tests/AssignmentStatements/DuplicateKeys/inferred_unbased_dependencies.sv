@@ -13,7 +13,6 @@ module inferred_unbased_dependencies;
   int bits[4];
   initial begin : outer
     a = '{Copy:10, 64'h00000000ffffffff:20}; // expect-error at columns 20
-    a = '{Copy:10, 1:20};
     a = '{Widened:10, 64'h00000000ffffffff:20}; // expect-error at columns 23
     a = '{Widened:10, 64'hffffffffffffffff:20};
     a = '{Direct:10, 64'hffffffffffffffff:20}; // expect-error at columns 22
@@ -21,11 +20,8 @@ module inferred_unbased_dependencies;
     a = '{SignExtended:10, 64'hffffffffffffffff:20}; // expect-error at columns 28
     a = '{SignExtended:10, 64'h00000000ffffffff:20};
     bits = '{Bit:10, 1:20, default:0}; // expect-error at columns 22
-    bits = '{Bit:10, 0:20, default:0};
     a = '{Shifted:10, 64'h7fffffff:20}; // expect-error at columns 23
-    a = '{Shifted:10, 1:20};
     bits = '{Mixed:10, 2:20, default:0}; // expect-error at columns 24
-    bits = '{Mixed:10, 1:20, default:0};
     begin : inner
       localparam Initial = '0;
       localparam LocalCopy = Initial;

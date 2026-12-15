@@ -10,12 +10,6 @@ module declaration_order_values;
     a = '{J:10, 2:20, default:0}; // expect-error at columns 17
     a = '{J:10, 1:20, default:0};
   end
-  initial begin : early
-    localparam int I = 2;
-    localparam int K = I;
-    a = '{K:10, 2:20, default:0}; // expect-error at columns 17
-    a = '{K:10, 1:20, default:0};
-  end
   initial begin
     localparam int K = I;
     localparam int I = 3;

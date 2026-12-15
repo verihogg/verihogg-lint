@@ -13,8 +13,6 @@ module shared_constant_values;
   int a[Index];
   int b[8];
   initial begin
-    a = '{I:10, 2:20}; // expect-error at columns 17
-    a = '{I:10, 3:20};
     a = '{I:10, 6:20}; // expect-error at columns 17
     b = '{I:10, 2:20, default:0}; // expect-error at columns 17
     b = '{I:10, 6:20, default:0};

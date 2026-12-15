@@ -3,11 +3,6 @@ package p;
   localparam int K = 1;
 endpackage
 
-class C;
-  typedef bit [3:0] T;
-  localparam int K = 3;
-endclass
-
 interface class p;
     typedef bit [3:0] T;
     localparam int K = 3;

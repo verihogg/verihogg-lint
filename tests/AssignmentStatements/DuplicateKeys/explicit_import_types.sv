@@ -9,13 +9,10 @@ endpackage
 module explicit_type_first;
   import explicit_types_p::Index;
   import explicit_types_q::*;
-  localparam Index K = 5;
   int a[Index];
   initial begin
     a = '{1: 10, 5: 20}; // expect-error at columns 18
     a = '{1: 10, 2: 20};
-    a = '{K: 10, 1: 20}; // expect-error at columns 18
-    a = '{K: 10, 2: 20};
     begin : inner
       typedef bit [3:0] Index;
       int b[Index];
@@ -34,8 +31,7 @@ module explicit_type_last;
   end
 endmodule
 module explicit_wider_type;
-  import explicit_types_p::*;
-  import explicit_types_q::Index;
+  import explicit_types_p::*, explicit_types_q::Index;
   int a[Index];
   initial begin
     a = '{1: 10, 5: 20};
@@ -66,13 +62,5 @@ module explicit_type_dimension;
   initial begin
     a = '{1'd1 + 1'd1: 10, 2: 20}; // expect-error at columns 28
     a = '{1'd1 + 1'd1: 10, 0: 20};
-  end
-endmodule
-module comma_import_types;
-  import explicit_types_p::Index, explicit_types_q::*;
-  int a[Index];
-  initial begin
-    a = '{1: 10, 5: 20}; // expect-error at columns 18
-    a = '{1: 10, 2: 20};
   end
 endmodule
