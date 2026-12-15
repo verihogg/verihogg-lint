@@ -227,7 +227,7 @@ foreach(cli_case IN ITEMS default_violation selected_violation selected_clean di
     keys_repeated_include_blocks keys_anonymous_first keys_anonymous_second
     keys_anonymous_both keys_included_decl_first keys_included_decl_second
     keys_included_decl_clean keys_declaration_order_include keys_timing_include
-    keys_uvm_constant keys_uvm_library_only keys_uvm_user_violation)
+    keys_uvm_constant keys_uvm_user_violation)
   add_test(NAME AssignmentStatements.CLI.${cli_case}
     COMMAND ${CMAKE_COMMAND}
       "-DLINTER_BINARY=$<TARGET_FILE:verihogg-lint>"

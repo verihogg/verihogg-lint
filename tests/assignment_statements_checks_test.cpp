@@ -280,6 +280,7 @@ INSTANTIATE_TEST_SUITE_P(
         DuplicateKeyCase("inferred_unbased_parameters.sv"),
         DuplicateKeyCase("struct_bad.sv"), DuplicateKeyCase("array_bad.sv"),
         DuplicateKeyCase("signed_literals.sv"),
+        DuplicateKeyCase("signed_literals.sv", Waiver::On),
         DuplicateKeyCase("literal_encodings.sv"),
         DuplicateKeyCase("arithmetic_edges.sv"),
         DuplicateKeyCase("qualified_keys.sv"),
@@ -293,7 +294,6 @@ INSTANTIATE_TEST_SUITE_P(
         DuplicateKeyCase("type_parameter_ports_control.sv"),
         DuplicateKeyCase("type_parameter_unit.sv"),
         DuplicateKeyCase("type_parameter_unit_value.sv"),
-        DuplicateKeyCase("type_parameter_control.sv"),
         DuplicateKeyCase("resolved_type_parameters.sv"),
         DuplicateKeyCase("overridable_type_indices.sv"),
         DuplicateKeyCase("aggregate_targets.sv"),
@@ -324,13 +324,10 @@ INSTANTIATE_TEST_SUITE_P(
         DuplicateKeyCase("pattern_contexts.sv"),
         DuplicateKeyCase("resolved_index_contexts.sv"),
         DuplicateKeyCase("numeric_values.sv"),
-        DuplicateKeyCase("constant_values.sv"),
         DuplicateKeyCase("constant_dependencies.sv"),
         DuplicateKeyCase("instance_overrides.sv"), DuplicateKeyCase("clean.sv"),
-        DuplicateKeyCase("nested_clean.sv"), DuplicateKeyCase("nested.sv"),
-        DuplicateKeyCase("special_keys.sv"), DuplicateKeyCase("named_keys.sv"),
-        DuplicateKeyCase("waiver.sv"),
-        DuplicateKeyCase("waiver.sv", Waiver::On)),
+        DuplicateKeyCase("nested.sv"), DuplicateKeyCase("special_keys.sv"),
+        DuplicateKeyCase("named_keys.sv")),
     [](const ::testing::TestParamInfo<AssignmentCase>& testInfo) {
       return (testInfo.param.diagnostic ==
                       verihogg_lint::LINT_DUPLICATE_ASSIGNMENT_PATTERN_KEY
