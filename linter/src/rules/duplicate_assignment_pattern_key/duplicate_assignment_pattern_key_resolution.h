@@ -86,18 +86,14 @@ class Declarations {
   auto ImportMayBind(const SL::FileContent* file, SL::NodeId import,
                      std::string_view name) -> bool;
 
+  // nullopt means no import can bind the name. An empty Site inside an
+  // engaged optional means the import blocks outer lookup but is unresolved.
   auto ImportedScope(const SL::FileContent* file, SL::NodeId scope,
-                     SL::NodeId use, std::string_view name) -> Site;
-
-  auto ImportedValue(const SL::FileContent* file, SL::NodeId scope,
                      SL::NodeId use, std::string_view name)
-      -> const IntegralValue*;
+      -> std::optional<Site>;
 
-  auto ImportedType(const SL::FileContent* file, SL::NodeId use,
-                    std::string_view name) -> Site;
-
-  auto HasImport(const SL::FileContent* file, SL::NodeId scope, SL::NodeId use,
-                 std::string_view name) -> bool;
+  auto FindTypeDeclaration(const SL::FileContent* file, SL::NodeId use,
+                           std::string_view name) -> Site;
 
   auto PackageIsVisible(const SL::FileContent* file, SL::NodeId use,
                         std::string_view name) -> bool;
