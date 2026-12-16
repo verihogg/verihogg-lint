@@ -206,17 +206,23 @@ void CheckPattern(const SL::FileContent* file, SL::NodeId pattern,
 
 void CheckPatterns(const SL::FileContent* file, Declarations& declarations,
                    SL::ErrorContainer* errors, SL::SymbolTable* symbols) {
-  if (file == nullptr || errors == nullptr || symbols == nullptr ||
-      !file->getRootNode()) {
+  using enum SL::VObjectType;
+  if (file == nullptr || !file->getRootNode()) {
     return;
   }
-  for (const auto pattern : file->sl_collect_all(
-           file->getRootNode(), SL::VObjectType::paAssignment_pattern)) {
-    CheckPattern(file, pattern, declarations, errors, symbols);
+  static const SL::VObjectTypeUnorderedSet kPatternNodes{paAssignment_pattern,
+                                                         paCast};
+  const auto candidates =
+      file->sl_collect_all(file->getRootNode(), kPatternNodes);
+  // Keep the existing diagnostic order for ordinary and explicitly typed
+  // patterns.
+  for (const auto node : candidates) {
+    if (file->Type(node) == paAssignment_pattern) {
+      CheckPattern(file, node, declarations, errors, symbols);
+    }
   }
-  for (const auto cast :
-       file->sl_collect_all(file->getRootNode(), SL::VObjectType::paCast)) {
-    if (const auto body = TypedPatternBody(file, cast)) {
+  for (const auto node : candidates) {
+    if (const auto body = TypedPatternBody(file, node)) {
       CheckPattern(file, body, declarations, errors, symbols);
     }
   }
