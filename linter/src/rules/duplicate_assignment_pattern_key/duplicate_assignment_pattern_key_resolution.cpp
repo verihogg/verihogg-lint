@@ -658,17 +658,18 @@ auto Declarations::EnumMayHide(const SL::FileContent* file, SL::NodeId scope,
       });
 }
 
-auto Declarations::ImportMayBind(const SL::FileContent* file, SL::NodeId import,
-                                 std::string_view name) -> bool {
-  if (const auto imported = ImportedName(file, import)) {
-    return *imported == name;
-  }
-  const auto package = file->Child(import);
-  const auto site = packageSites_.find(file->SymName(package));
-  if (site == packageSites_.end() || !site->second.first) {
+auto Declarations::PackageForImport(const SL::FileContent* file,
+                                    SL::NodeId import) const -> Site {
+  const auto site = packageSites_.find(file->SymName(file->Child(import)));
+  return site != packageSites_.end() ? site->second : Site{};
+}
+
+auto Declarations::WildcardMayBind(const Site& package, std::string_view name)
+    -> bool {
+  const auto [packageFile, scope] = package;
+  if (!packageFile) {
     return true;
   }
-  const auto [packageFile, scope] = site->second;
   return InScope(packageFile, scope).contains(name) ||
          EnumMayHide(packageFile, scope, name) ||
          !packageFile
@@ -692,21 +693,15 @@ auto Declarations::ImportedScope(const SL::FileContent* file, SL::NodeId scope,
       continue;
     }
     const auto imported = ImportedName(file, import);
-    if (imported && *imported != name) {
+    if (imported ? *imported != name : explicitScope.has_value()) {
       continue;
     }
-    if (!imported && (explicitScope || !ImportMayBind(file, import, name))) {
+    const auto package = PackageForImport(file, import);
+    if (!imported && !WildcardMayBind(package, name)) {
       continue;
     }
-    const auto package = file->Child(import);
-    const auto site = packageSites_.find(file->SymName(package));
     auto& candidate = imported ? explicitScope : wildcardScope;
-    if (site == packageSites_.end() || !site->second.first ||
-        (candidate && *candidate != site->second)) {
-      candidate = Site{};
-    } else {
-      candidate = site->second;
-    }
+    candidate = candidate && *candidate != package ? Site{} : package;
   }
   // An explicit import takes precedence even if its package is unresolved.
   return explicitScope ? explicitScope : wildcardScope;
@@ -771,7 +766,8 @@ auto Declarations::PackageIsVisible(const SL::FileContent* file, SL::NodeId use,
              std::ranges::none_of(unitWildcardImports_, [&](const Site& site) {
                return (site.first != file ||
                        Precedes(file, site.second, use)) &&
-                      ImportMayBind(site.first, site.second, name);
+                      WildcardMayBind(PackageForImport(site.first, site.second),
+                                      name);
              });
     }
   }

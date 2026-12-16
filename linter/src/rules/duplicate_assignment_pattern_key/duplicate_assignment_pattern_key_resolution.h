@@ -82,8 +82,10 @@ class Declarations {
   auto EnumMayHide(const SL::FileContent* file, SL::NodeId scope,
                    std::string_view name, SL::NodeId use = {}) -> bool;
 
-  auto ImportMayBind(const SL::FileContent* file, SL::NodeId import,
-                     std::string_view name) -> bool;
+  auto PackageForImport(const SL::FileContent* file, SL::NodeId import) const
+      -> Site;
+
+  auto WildcardMayBind(const Site& package, std::string_view name) -> bool;
 
   // nullopt means no import can bind the name. An empty Site inside an
   // engaged optional means the import blocks outer lookup but is unresolved.
