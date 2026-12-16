@@ -88,6 +88,8 @@ enum LintIdEnum : uint16_t {
   LINT_DUPLICATE_CHECKER,
   LINT_UNDECLARED_CHECKER,
   LINT_ILLEGAL_CHECKER_INSTANCE,
+  LINT_CONSTRUCTS_CROSS_FILE,
+  LINT_NO_DIRECTIVES_IN_ELEMENT_FILES,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -312,6 +314,11 @@ inline constexpr std::array kLintRules = {
                  .text = "Undeclared checker '%s'"},
     LintRuleInfo{.type = LINT_ILLEGAL_CHECKER_INSTANCE,
                  .text = "Illegal checker instance %s"},
+    LintRuleInfo{.type = LINT_CONSTRUCTS_CROSS_FILE,
+                 .text = "Language construct crosses file boundary: %s"},
+    LintRuleInfo{
+        .type = LINT_NO_DIRECTIVES_IN_ELEMENT_FILES,
+        .text = "Do not use directives in files containing elements: %s"},
 };
 
 inline void RegisterLintRules() {
