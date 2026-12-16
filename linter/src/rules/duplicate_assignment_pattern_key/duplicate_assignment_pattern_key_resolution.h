@@ -41,6 +41,8 @@ struct ResolvedArrayType {
 struct IndexTypeReference {
   std::string_view package;
   std::string_view name;
+  // A dimension expression can look like a name even if it cannot be read.
+  bool mayNameDimension = false;
 };
 
 class Declarations {

@@ -184,13 +184,23 @@ auto IntegralType(const SL::FileContent* file, SL::NodeId type,
   return PackedDimensions(file, modifier, result, lookup);
 }
 
+auto IsEmptyConstantSelect(const SL::FileContent* file, SL::NodeId select)
+    -> bool {
+  using enum SL::VObjectType;
+  const auto bit = file->Child(select);
+  return file->Type(select) == paConstant_select && !file->Sibling(select) &&
+         bit && file->Type(bit) == paConstant_bit_select && !file->Child(bit) &&
+         !file->Sibling(bit);
+}
+
 auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
     -> IndexTypeReference {
   using enum SL::VObjectType;
+  bool mayNameDimension = true;
   while (node) {
     const auto type = file->Type(node);
     if (type == slStringConst) {
-      return {{}, file->SymName(node)};
+      return {{}, file->SymName(node), mayNameDimension};
     }
     if (type == paPackage_scope || type == paClass_scope) {
       auto package = file->Child(node);
@@ -202,19 +212,19 @@ auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
       if (!package || file->Type(package) != slStringConst ||
           file->Sibling(package) || !name ||
           file->Type(name) != slStringConst) {
-        return {};
+        return {{}, {}, mayNameDimension};
       }
-      if (const auto select = file->Sibling(name)) {
-        const auto bit = file->Child(select);
-        if (file->Type(select) != paConstant_select || file->Sibling(select) ||
-            !bit || file->Type(bit) != paConstant_bit_select ||
-            file->Child(bit) || file->Sibling(bit)) {
-          return {};
-        }
+      const auto select = file->Sibling(name);
+      if (select && !IsEmptyConstantSelect(file, select)) {
+        return {{}, {}, mayNameDimension};
       }
-      return {file->SymName(package), file->SymName(name)};
+      return {file->SymName(package), file->SymName(name), mayNameDimension};
     }
     switch (type) {
+      case paConstant_expression:
+      case paConstant_primary:
+      case paPrimary_literal:
+        break;
       case paData_type:
       case paData_type_or_implicit:
       case paCasting_type:
@@ -223,18 +233,24 @@ auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
       case paInteger_type:
       case paConstant_param_expression:
       case paConstant_mintypmax_expression:
-      case paConstant_expression:
-      case paConstant_primary:
-      case paPrimary_literal:
+        // These wrappers are supported for type lookup, not for detecting a
+        // name in a dimension expression.
+        mayNameDimension = false;
         break;
       default:
         return {};
     }
     const auto child = file->Child(node);
-    if (!child ||
-        (file->Sibling(child) && file->Type(child) != paPackage_scope &&
-         file->Type(child) != paClass_scope)) {
+    if (!child) {
       return {};
+    }
+    const auto next = file->Sibling(child);
+    if (next && file->Type(child) != paPackage_scope &&
+        file->Type(child) != paClass_scope) {
+      return {{},
+              {},
+              mayNameDimension && file->Type(child) == slStringConst &&
+                  IsEmptyConstantSelect(file, next)};
     }
     node = child;
   }
@@ -941,37 +957,6 @@ auto Declarations::FindConstant(const SL::FileContent* file, SL::NodeId scope,
 }
 
 namespace {
-// Distinguish an ambiguous type name from a definite value expression.
-auto MayNameIndexType(const SL::FileContent* file, SL::NodeId node) -> bool {
-  using enum SL::VObjectType;
-  while (node) {
-    const auto kind = file->Type(node);
-    if (kind == slStringConst || kind == paPackage_scope ||
-        kind == paClass_scope) {
-      return true;
-    }
-    if (kind != paConstant_expression && kind != paConstant_primary &&
-        kind != paPrimary_literal) {
-      return false;
-    }
-    const auto child = file->Child(node);
-    const auto next = child ? file->Sibling(child) : SL::NodeId{};
-    if (next) {
-      if (file->Type(child) == paPackage_scope ||
-          file->Type(child) == paClass_scope) {
-        return true;
-      }
-      const auto bit = file->Child(next);
-      return file->Type(child) == slStringConst &&
-             file->Type(next) == paConstant_select && bit &&
-             file->Type(bit) == paConstant_bit_select && !file->Child(bit) &&
-             !file->Sibling(bit) && !file->Sibling(next);
-    }
-    node = child;
-  }
-  return false;
-}
-
 auto DimensionIndex(const SL::FileContent* file, SL::NodeId dimension,
                     size_t& nested, Declarations& declarations)
     -> std::optional<IndexContext> {
@@ -993,12 +978,12 @@ auto DimensionIndex(const SL::FileContent* file, SL::NodeId dimension,
   if (file->Type(kind) != paUnpacked_dimension) {
     return UnknownIndex{};
   }
-  if (!MayNameIndexType(file, index)) {
+  const auto reference = ReadIndexTypeReference(file, index);
+  if (!reference.mayNameDimension) {
     return FixedArrayIndex{};
   }
 
-  // A bare name is a fixed bound only when it resolves to a value.
-  const auto reference = ReadIndexTypeReference(file, index);
+  // A name is a fixed bound only when it resolves to a value.
   const auto binding = reference.name.empty() || !reference.package.empty()
                            ? SL::NodeId{}
                            : declarations.Find(file, index, reference.name);
