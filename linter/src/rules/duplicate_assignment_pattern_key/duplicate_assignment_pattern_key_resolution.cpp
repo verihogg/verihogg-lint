@@ -984,26 +984,30 @@ auto DimensionIndex(const SL::FileContent* file, SL::NodeId dimension,
                         ? file->Child(dimension)
                         : dimension;
   const auto index = kind ? file->Child(kind) : SL::NodeId{};
-  if (!kind || !index) {
+  if (!index) {
     return UnknownIndex{};
   }
   if (const auto type = declarations.ResolveType(file, index)) {
     return AssociativeArrayIndex{type->width};
   }
-  if (file->Type(kind) == paUnpacked_dimension) {
-    const auto reference = ReadIndexTypeReference(file, index);
-    const auto binding = reference.name.empty() || !reference.package.empty()
-                             ? SL::NodeId{}
-                             : declarations.Find(file, index, reference.name);
-    if (file->Type(index) == paConstant_range ||
-        !MayNameIndexType(file, index) ||
-        (binding &&
-         (file->Type(binding) == paParam_assignment ||
-          file->Type(binding) == paEnum_name_declaration) &&
-         !IsTypeDeclaration(file, binding)) ||
-        declarations.IsConstantReference(file, index, reference)) {
-      return FixedArrayIndex{};
-    }
+  if (file->Type(kind) != paUnpacked_dimension) {
+    return UnknownIndex{};
+  }
+  if (!MayNameIndexType(file, index)) {
+    return FixedArrayIndex{};
+  }
+
+  // A bare name is a fixed bound only when it resolves to a value.
+  const auto reference = ReadIndexTypeReference(file, index);
+  const auto binding = reference.name.empty() || !reference.package.empty()
+                           ? SL::NodeId{}
+                           : declarations.Find(file, index, reference.name);
+  if ((binding &&
+       (file->Type(binding) == paParam_assignment ||
+        file->Type(binding) == paEnum_name_declaration) &&
+       !IsTypeDeclaration(file, binding)) ||
+      declarations.IsConstantReference(file, index, reference)) {
+    return FixedArrayIndex{};
   }
   return UnknownIndex{};
 }
