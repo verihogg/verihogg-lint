@@ -1,14 +1,10 @@
 #include "duplicate_assignment_pattern_key_resolution.h"
 
 #include <Surelog/Design/FileContent.h>
-#include <Surelog/Library/Library.h>
-#include <Surelog/Package/Package.h>
-#include <Surelog/Testbench/TypeDef.h>
 
 #include <algorithm>
 #include <array>
 #include <ranges>
-#include <string>
 #include <utility>
 
 namespace ln0813::detail {
@@ -394,29 +390,30 @@ auto IsLocalParameter(const SL::FileContent* file, SL::NodeId declaration)
   return false;
 }
 
-auto FindIndexPackage(std::span<const SL::FileContent* const> sourceFiles,
-                      std::string_view name) -> const SL::Package* {
-  const SL::Package* result = nullptr;
-  for (const auto* file : sourceFiles) {
-    if (file == nullptr) {
-      continue;
-    }
-    for (const auto& [registeredName, package] :
-         file->getPackageDefinitions()) {
-      const auto* library = file->getLibrary();
-      if (registeredName != name &&
-          (library == nullptr ||
-           registeredName !=
-               std::string(library->getName()) + "@" + std::string(name))) {
-        continue;
+auto IsCompilationUnitItem(const SL::FileContent* file, SL::NodeId node)
+    -> bool {
+  using enum SL::VObjectType;
+  // Only declaration wrappers may separate a unit item from Source_text.
+  for (auto parent = file->Parent(node); parent;
+       parent = file->Parent(parent)) {
+    switch (file->Type(parent)) {
+      case paData_declaration:
+      case paList_of_param_assignments:
+      case paParameter_declaration:
+      case paLocal_parameter_declaration:
+      case paPackage_import_declaration:
+      case paPackage_or_generate_item_declaration:
+      case paPackage_item:
+        break;
+      case paDescription: {
+        const auto source = file->Parent(parent);
+        return source && file->Type(source) == paSource_text;
       }
-      if (result != nullptr && result != package) {
-        return nullptr;
-      }
-      result = package;
+      default:
+        return false;
     }
   }
-  return result;
+  return false;
 }
 
 auto ImportedName(const SL::FileContent* file, SL::NodeId import)
@@ -432,87 +429,42 @@ auto ImportedName(const SL::FileContent* file, SL::NodeId import)
 
 }  // namespace
 
-Declarations::Declarations(std::span<const SL::FileContent* const> files)
-    : files_(files) {
+Declarations::Declarations(std::span<const SL::FileContent* const> files) {
   using enum SL::VObjectType;
-  for (const auto* file : files_) {
+  static const SL::VObjectTypeUnorderedSet kDeclarationNodes{
+      paClass_declaration,   paInterface_class_declaration,
+      paType_declaration,    paParam_assignment,
+      paPackage_import_item, paPackage_declaration};
+  for (const auto* file : files) {
     if (!file || !file->getRootNode()) {
       continue;
     }
-    // Source coordinates repeat across includes and macro expansions.
-    // Preorder follows the expanded AST, so each occurrence has its own
-    // logical declaration point even when its physical position is shared.
-    std::vector<SL::NodeId> pending{file->getRootNode()};
-    while (!pending.empty()) {
-      const auto node = pending.back();
-      pending.pop_back();
-      order_.emplace(Site{file, node}, order_.size());
-      if (const auto sibling = file->Sibling(node)) {
-        pending.push_back(sibling);
-      }
-      if (const auto child = file->Child(node)) {
-        pending.push_back(child);
-      }
-    }
-    const auto atCompilationUnit = [file](SL::NodeId node) {
-      // Only declaration wrappers may separate a unit item from Source_text.
-      // An unsupported lexical scope is not the compilation-unit scope.
-      for (auto parent = file->Parent(node); parent;
-           parent = file->Parent(parent)) {
-        switch (file->Type(parent)) {
-          case paData_declaration:
-          case paList_of_param_assignments:
-          case paParameter_declaration:
-          case paLocal_parameter_declaration:
-          case paPackage_import_declaration:
-          case paPackage_or_generate_item_declaration:
-          case paPackage_item:
-            break;
-          case paDescription: {
-            const auto source = file->Parent(parent);
-            return source && file->Type(source) == paSource_text;
+    for (const auto node :
+         file->sl_collect_all(file->getRootNode(), kDeclarationNodes)) {
+      const auto kind = file->Type(node);
+      if (kind == paPackage_declaration) {
+        const auto keyword = file->Child(node);
+        const auto name = keyword ? file->Sibling(keyword) : SL::NodeId{};
+        if (name && file->Type(name) == slStringConst) {
+          auto [entry, unique] =
+              packageSites_.try_emplace(file->SymName(name), file, node);
+          if (!unique) {
+            entry->second = {};
           }
-          default:
-            return false;
         }
-      }
-      return false;
-    };
-    for (const auto kind : {paClass_declaration, paInterface_class_declaration,
-                            paType_declaration, paParam_assignment}) {
-      for (const auto declaration :
-           file->sl_collect_all(file->getRootNode(), kind)) {
-        if (atCompilationUnit(declaration) &&
-            IsTypeDeclaration(file, declaration)) {
-          if (const auto name = DeclarationName(file, declaration)) {
+      } else if (IsCompilationUnitItem(file, node)) {
+        if (kind == paPackage_import_item) {
+          if (ImportedName(file, node)) {
+            unitDeclarations_.emplace_back(file,
+                                           file->Sibling(file->Child(node)));
+          } else {
+            unitWildcardImports_.emplace_back(file, node);
+          }
+        } else if (IsTypeDeclaration(file, node)) {
+          if (const auto name = DeclarationName(file, node)) {
             unitDeclarations_.emplace_back(file, name);
           }
         }
-      }
-    }
-    for (const auto import :
-         file->sl_collect_all(file->getRootNode(), paPackage_import_item)) {
-      if (!atCompilationUnit(import)) {
-        continue;
-      }
-      if (const auto name = ImportedName(file, import)) {
-        unitDeclarations_.emplace_back(file,
-                                       file->Sibling(file->Child(import)));
-      } else {
-        unitWildcardImports_.emplace_back(file, import);
-      }
-    }
-    for (const auto package :
-         file->sl_collect_all(file->getRootNode(), paPackage_declaration)) {
-      const auto keyword = file->Child(package);
-      const auto name = keyword ? file->Sibling(keyword) : SL::NodeId{};
-      if (!name || file->Type(name) != slStringConst) {
-        continue;
-      }
-      auto [entry, unique] =
-          packageSites_.try_emplace(file->SymName(name), file, package);
-      if (!unique) {
-        entry->second = {};
       }
     }
   }
@@ -568,30 +520,19 @@ auto Declarations::ResolveArrayType(const SL::FileContent* file,
       std::tie(file, declaration) =
           FindTypeDeclaration(file, node, reference.name);
     } else {
-      if (!PackageIsVisible(file, node, reference.package)) {
+      const auto site = packageSites_.find(reference.package);
+      if (site == packageSites_.end() || !site->second.first ||
+          !PackageIsVisible(file, node, reference.package)) {
         return result;
       }
-      const auto* package = FindIndexPackage(files_, reference.package);
-      const auto* alias =
-          package ? package->getTypeDef(reference.name) : nullptr;
-      if (alias && !alias->isForwardDeclaration() && alias->getFileContent() &&
-          alias->getDefinitionNode()) {
-        file = alias->getFileContent();
-        declaration = file->Parent(file->Parent(alias->getDefinitionNode()));
-      } else {
-        const auto site = packageSites_.find(reference.package);
-        if (site == packageSites_.end() || !site->second.first) {
-          return result;
-        }
-        const auto [packageFile, scope] = site->second;
-        const auto& bindings = InScope(packageFile, scope);
-        const auto binding = bindings.find(reference.name);
-        if (binding == bindings.end()) {
-          return result;
-        }
-        file = packageFile;
-        declaration = binding->second;
+      const auto [packageFile, scope] = site->second;
+      const auto& bindings = InScope(packageFile, scope);
+      const auto binding = bindings.find(reference.name);
+      if (binding == bindings.end()) {
+        return result;
       }
+      file = packageFile;
+      declaration = binding->second;
     }
     if (!declaration) {
       return result;
@@ -648,13 +589,34 @@ auto Declarations::Evaluate(const SL::FileContent* file, SL::NodeId node,
 // This ordered relation compares two AST nodes in the same file.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto Declarations::Precedes(const SL::FileContent* file, SL::NodeId declaration,
-                            SL::NodeId use) const -> bool {
+                            SL::NodeId use) -> bool {
   if (!use) {
     return true;  // A completed package exposes all of its own members.
   }
-  const auto declared = order_.find({file, declaration});
-  const auto used = order_.find({file, use});
-  return declared != order_.end() && used != order_.end() &&
+  auto [entry, inserted] = order_.try_emplace(file);
+  auto& order = entry->second;
+  if (inserted) {
+    // Expanded AST order distinguishes repeated include and macro positions.
+    // Build it only for files whose declaration order is queried.
+    std::vector<SL::NodeId> pending;
+    if (const auto root = file->getRootNode()) {
+      pending.push_back(root);
+    }
+    while (!pending.empty()) {
+      const auto node = pending.back();
+      pending.pop_back();
+      order.emplace(node, order.size());
+      if (const auto sibling = file->Sibling(node)) {
+        pending.push_back(sibling);
+      }
+      if (const auto child = file->Child(node)) {
+        pending.push_back(child);
+      }
+    }
+  }
+  const auto declared = order.find(declaration);
+  const auto used = order.find(use);
+  return declared != order.end() && used != order.end() &&
          declared->second < used->second;
 }
 

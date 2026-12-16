@@ -67,7 +67,7 @@ class Declarations {
   using Bindings = std::map<std::string_view, SL::NodeId>;
 
   auto Precedes(const SL::FileContent* file, SL::NodeId declaration,
-                SL::NodeId use) const -> bool;
+                SL::NodeId use) -> bool;
 
   // nullopt: no declaration is visible at this reference point.
   // A valid NodeId: the visible declaration.
@@ -110,8 +110,7 @@ class Declarations {
                     SL::NodeId use, std::string_view name)
       -> const IntegralValue*;
 
-  std::span<const SL::FileContent* const> files_;
-  std::map<Site, size_t> order_;
+  std::map<const SL::FileContent*, std::map<SL::NodeId, size_t>> order_;
   std::map<Site, Bindings> bindings_;
   std::map<Site, IntegralValue> constants_;
   std::set<Site> resolvingConstants_;
