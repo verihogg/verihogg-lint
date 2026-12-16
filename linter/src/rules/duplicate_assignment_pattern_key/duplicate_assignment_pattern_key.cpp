@@ -162,7 +162,7 @@ auto EvaluatedKey(const SL::FileContent* file, SL::NodeId key,
   }
   const auto* associative = std::get_if<AssociativeArrayIndex>(&context);
   const auto width =
-      associative ? std::optional{associative->type.width} : std::nullopt;
+      associative ? std::optional{associative->width} : std::nullopt;
   if (auto value = declarations.Evaluate(file, key, width.value_or(0))) {
     return NumericSignature(std::move(*value), width);
   }

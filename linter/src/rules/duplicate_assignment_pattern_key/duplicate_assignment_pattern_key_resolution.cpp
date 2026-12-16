@@ -1027,10 +1027,10 @@ auto DimensionIndex(const SL::FileContent* file, SL::NodeId dimension,
                         : dimension;
   const auto index = kind ? file->Child(kind) : SL::NodeId{};
   if (!kind || !index) {
-    return UnknownIndex::UnresolvedDimension;
+    return UnknownIndex{};
   }
   if (const auto type = declarations.ResolveType(file, index)) {
-    return AssociativeArrayIndex{*type};
+    return AssociativeArrayIndex{type->width};
   }
   if (file->Type(kind) == paUnpacked_dimension) {
     const auto reference = ReadIndexTypeReference(file, index);
@@ -1047,7 +1047,7 @@ auto DimensionIndex(const SL::FileContent* file, SL::NodeId dimension,
       return FixedArrayIndex{};
     }
   }
-  return UnknownIndex::UnresolvedDimension;
+  return UnknownIndex{};
 }
 
 }  // namespace
@@ -1060,7 +1060,7 @@ auto ArrayIndex(const SL::FileContent* file, const PatternTarget& target,
   if (!typeNode) {
     const auto declaration = target.declaration;
     if (!declaration) {
-      return UnknownIndex::UnboundTarget;
+      return UnknownIndex{};
     }
     const auto name =
         IsPortName(file, declaration) ? declaration : file->Child(declaration);
@@ -1099,7 +1099,7 @@ auto ArrayIndex(const SL::FileContent* file, const PatternTarget& target,
   if (type.integral && nested < type.integral->dimensions) {
     return FixedArrayIndex{};
   }
-  return UnknownIndex::UnsupportedType;
+  return UnknownIndex{};
 }
 
 }  // namespace ln0813::detail

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -124,14 +123,10 @@ class Declarations {
   std::vector<Site> unitWildcardImports_;
 };
 
+struct UnknownIndex {};
 struct FixedArrayIndex {};
 struct AssociativeArrayIndex {
-  IntegralTypeInfo type;
-};
-enum class UnknownIndex : std::uint8_t {
-  UnboundTarget,
-  UnresolvedDimension,
-  UnsupportedType,
+  size_t width;
 };
 using IndexContext =
     std::variant<UnknownIndex, FixedArrayIndex, AssociativeArrayIndex>;
