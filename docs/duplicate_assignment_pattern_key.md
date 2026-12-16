@@ -51,16 +51,17 @@ Remaining limitations:
   resolution. Additional packed dimensions on an aliased type are not fully
   resolved. Hierarchical/member/concatenated assignment targets are not
   semantically matched. Ambiguous or unsupported bindings remain unknown.
-- The evaluator supports its existing arithmetic, shifts, binary bitwise
-  operations and integral power. Unary bitwise negation, conditional expressions,
-  general slices and other unsupported expressions use structural comparison.
+- Arithmetic, shifts, binary bitwise operations and integral powers are
+  evaluated at widths up to 64 bits. Keys that require a wider operation use
+  structural comparison. Wide integral literals can still be compared
+  numerically within the literal width limit. Unary bitwise negation,
+  conditional expressions and general slices also use structural comparison.
 - Unknown bits are not fully modelled, including conversion to two-state index
   types. Equivalent string escape spellings are not canonicalized.
 - Generated enum ranges are omitted by this Surelog AST. Potentially
   shadowed numbered names are conservatively left unresolved.
 - Different type-key aliases are not equated solely because their underlying
   types match. This style policy requires a separate specification.
-- Width and arithmetic-work limits intentionally bound numeric evaluation.
 - Source columns are inherited from Surelog. Its first-line include indentation
   offset is not corrected by a local whitespace heuristic.
 - Some otherwise valid forms are rejected by Surelog before this rule, including

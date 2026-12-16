@@ -1,12 +1,15 @@
 #include "duplicate_assignment_pattern_key_numeric.h"
 
 #include <Surelog/Design/FileContent.h>
+#include <Surelog/Expression/Value.h>
 #include <uhdm/NumUtils.h>
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <charconv>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <ranges>
 #include <system_error>
@@ -14,6 +17,12 @@
 
 namespace ln0813::detail {
 namespace {
+using Word = std::uint64_t;
+using BinaryOperation = void (SL::SValue::*)(const SL::Value*,
+                                             const SL::Value*);
+constexpr auto kWordWidth = std::numeric_limits<Word>::digits;
+using WordBits = std::bitset<kWordWidth>;
+
 void Negate(std::string& bits) {
   bool carry = true;
   for (auto& bit : bits) {
@@ -138,10 +147,32 @@ auto IsShift(SL::VObjectType operation) -> bool {
          operation == paBinOp_ArithShiftRight;
 }
 
-auto IsBitwise(SL::VObjectType operation) -> bool {
+auto ScalarOperation(SL::VObjectType operation) -> BinaryOperation {
   using enum SL::VObjectType;
-  return operation == paBinOp_BitwAnd || operation == paBinOp_BitwOr ||
-         operation == paBinOp_BitwXor;
+  switch (operation) {
+    case paBinOp_Plus:
+      return &SL::SValue::plus;
+    case paBinOp_Minus:
+      return &SL::SValue::minus;
+    case paBinOp_Mult:
+      return &SL::SValue::mult;
+    case paBinOp_Div:
+      return &SL::SValue::div;
+    case paBinOp_Percent:
+      return &SL::SValue::mod;
+    case paBinOp_BitwAnd:
+      return &SL::SValue::bitwAnd;
+    case paBinOp_BitwOr:
+      return &SL::SValue::bitwOr;
+    case paBinOp_BitwXor:
+      return &SL::SValue::bitwXor;
+    default:
+      return nullptr;
+  }
+}
+
+auto RightHasOwnWidth(SL::VObjectType operation) -> bool {
+  return IsShift(operation) || operation == SL::VObjectType::paBinOp_MultMult;
 }
 
 auto ParseConstantReference(const SL::FileContent* file, SL::NodeId first,
@@ -270,10 +301,8 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
     return {};
   }
   const auto operation = file->Type(second);
-  if (operation != paBinOp_Plus && operation != paBinOp_Minus &&
-      operation != paBinOp_Mult && operation != paBinOp_MultMult &&
-      operation != paBinOp_Div && operation != paBinOp_Percent &&
-      !IsShift(operation) && !IsBitwise(operation)) {
+  const bool selfDeterminedRight = RightHasOwnWidth(operation);
+  if (!selfDeterminedRight && ScalarOperation(operation) == nullptr) {
     return {};
   }
   auto left = ParseIntegral(file, first, lookup);
@@ -281,8 +310,6 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
   if (!left || !right) {
     return {};
   }
-  const bool selfDeterminedRight =
-      IsShift(operation) || operation == paBinOp_MultMult;
   IntegralExpression expression{
       {{},
        left->value.isSigned && (selfDeterminedRight || right->value.isSigned)},
@@ -296,146 +323,126 @@ auto ParseIntegral(const SL::FileContent* file, SL::NodeId node,
 }
 
 namespace {
-void AddBits(std::string& bits, std::string_view right, size_t offset = 0) {
-  unsigned carry = 0;
-  for (size_t index = offset; index < bits.size(); ++index) {
-    carry += (bits.at(index) == '1' ? 1U : 0U) +
-             (right.at(index - offset) == '1' ? 1U : 0U);
-    bits.at(index) = carry % 2 != 0 ? '1' : '0';
-    carry /= 2;
-  }
-}
-
-constexpr size_t kMaximumQuadraticWidth = 4096;
-
-// Multiplication is commutative.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-auto MultiplyBits(std::string_view left, std::string_view right)
-    -> std::string {
-  const auto width = left.size();
-  if (width > kMaximumQuadraticWidth) {
-    return {};
-  }
-  std::string product(width, '0');
-  for (size_t offset = 0; offset < width; ++offset) {
-    if (right.at(offset) == '1') {
-      AddBits(product, left, offset);
-    }
-  }
-  return product;
-}
-
-/// Keep integer powers exact modulo the result width.
-/// @sa UHDM::ExprEval::reduceExpr, which folds integer powers via std::pow.
-auto PowerBits(std::string base, const IntegralValue& exponent, bool isSigned)
-    -> std::string {
-  const auto width = base.size();
-  std::string result(width, '0');
-  const auto highestBit = exponent.bits.find_last_of('1');
-  if (highestBit == std::string::npos) {
-    result.front() = '1';
-    return result;
-  }
-  if (exponent.isSigned && exponent.bits.back() == '1') {
-    if (base.find('1') == std::string::npos) {
-      return {};  // Zero raised to a negative exponent is unknown.
-    }
-    if (isSigned && base.find('0') == std::string::npos) {
-      if (exponent.bits.front() == '1') {
-        return base;
-      }
-      result.front() = '1';
-    } else if (base.front() == '1' && base.find_last_of('1') == 0) {
-      result.front() = '1';
-    }
-    return result;
-  }
-  // Bound total work, not just result width, before repeated squaring.
-  constexpr size_t kPowerWorkBudget = size_t{32} * 1024 * 1024;
-  if (width > kMaximumQuadraticWidth ||
-      highestBit + 1 > kPowerWorkBudget / width / width / 2) {
-    return {};
-  }
-  result.front() = '1';
-  for (size_t bit = 0; bit <= highestBit; ++bit) {
-    if (exponent.bits.at(bit) == '1') {
-      result = MultiplyBits(result, base);
-    }
-    if (bit != highestBit) {
-      base = MultiplyBits(base, base);
-    }
-  }
+auto ReadWord(std::string_view bits) -> Word {
+  std::string spelling(bits.rbegin(), bits.rend());
+  Word result = 0;
+  // This receives validated binary digits with a proven scalar width.
+  (void)UHDM::NumUtils::parseBinary(spelling, &result);
   return result;
 }
 
-auto DivideBits(std::string dividend, std::string divisor, bool isSigned,
-                SL::VObjectType operation) -> std::string {
-  const bool returnRemainder = operation == SL::VObjectType::paBinOp_Percent;
-  if (dividend.size() > kMaximumQuadraticWidth ||
-      divisor.find('1') == std::string::npos) {
-    return {};
-  }
-  const bool negativeDividend = isSigned && dividend.back() == '1';
-  const bool negativeDivisor = isSigned && divisor.back() == '1';
-  if (negativeDividend) {
-    Negate(dividend);
-  }
-  if (negativeDivisor) {
-    Negate(divisor);
-  }
-  const auto width = dividend.size();
-  // Use one extra bit so shifting a remainder cannot overflow.
-  divisor.push_back('0');
-  auto subtraction = divisor;
-  Negate(subtraction);
-  std::string remainder(width + 1, '0');
-  for (size_t index = width; index > 0; --index) {
-    std::shift_right(remainder.begin(), remainder.end(), 1);
-    remainder.front() = dividend.at(index - 1);
-    const bool subtract = !std::lexicographical_compare(
-        remainder.rbegin(), remainder.rend(), divisor.rbegin(), divisor.rend());
-    dividend.at(index - 1) = subtract ? '1' : '0';
-    if (subtract) {
-      AddBits(remainder, subtraction);
-    }
-  }
-  remainder.pop_back();
-  auto result = returnRemainder ? std::move(remainder) : std::move(dividend);
-  if (returnRemainder ? negativeDividend
-                      : negativeDividend != negativeDivisor) {
-    Negate(result);
-  }
-  return result;
-}
-
-auto ShiftBits(std::string bits, std::string_view amount,
-               SL::VObjectType operation, bool isSigned) -> std::string {
-  using enum SL::VObjectType;
-  size_t distance = 0;
-  for (const auto bit : amount | std::views::reverse) {
-    distance = distance * 2 + (bit == '1' ? 1U : 0U);
-    if (distance >= bits.size()) {
-      distance = bits.size();
-      break;
-    }
-  }
-  const auto count = static_cast<std::string::difference_type>(distance);
-  if (operation == paBinOp_ShiftLeft || operation == paBinOp_ArithShiftLeft) {
-    const auto retained = std::shift_right(bits.begin(), bits.end(), count);
-    std::fill(bits.begin(), retained, '0');
-  } else {
-    const char fill =
-        operation == paBinOp_ArithShiftRight && isSigned ? bits.back() : '0';
-    const auto retained = std::shift_left(bits.begin(), bits.end(), count);
-    std::fill(retained, bits.end(), fill);
-  }
+auto LowBits(WordBits word, size_t width) -> std::string {
+  auto bits = word.to_string();
+  std::ranges::reverse(bits);
+  bits.resize(width);
   return bits;
+}
+
+auto SignExtend(Word word, size_t width) -> Word {
+  if (width < kWordWidth && ((word >> (width - 1)) & 1U) != 0) {
+    return word | (~Word{0} << width);
+  }
+  return word;
+}
+
+auto Apply(BinaryOperation operation, Word lhs, Word rhs) -> Word {
+  const SL::SValue left(lhs), right(rhs);
+  SL::SValue result;
+  (result.*operation)(&left, &right);
+  return result.getValueUL();
+}
+
+auto Divide(BinaryOperation operation, Word lhs, Word rhs, size_t width,
+            bool isSigned, bool remainder) -> std::optional<Word> {
+  if (rhs == 0) {
+    return {};
+  }
+  const bool lhsNegative = isSigned && (lhs >> (width - 1)) != 0;
+  const bool rhsNegative = isSigned && (rhs >> (width - 1)) != 0;
+  // Unsigned magnitudes also handle the most negative signed word.
+  const auto dividend = lhsNegative ? Word{0} - SignExtend(lhs, width) : lhs;
+  const auto divisor = rhsNegative ? Word{0} - SignExtend(rhs, width) : rhs;
+  const auto result = Apply(operation, dividend, divisor);
+  const bool negative = remainder ? lhsNegative : lhsNegative != rhsNegative;
+  return negative ? Word{0} - result : result;
+}
+
+auto Shift(Word lhs, Word count, size_t width, SL::VObjectType operation,
+           bool isSigned) -> Word {
+  using enum SL::VObjectType;
+  const bool fill = operation == paBinOp_ArithShiftRight && isSigned &&
+                    (lhs >> (width - 1)) != 0;
+  if (count >= width) {
+    return fill ? ~Word{0} : Word{0};
+  }
+  if (operation == paBinOp_ShiftLeft || operation == paBinOp_ArithShiftLeft) {
+    return Apply(&SL::SValue::shiftLeft, lhs, count);
+  }
+  if (fill && count != 0) {
+    return Apply(&SL::SValue::shiftRight, SignExtend(lhs, width), count) |
+           (~Word{0} << (kWordWidth - count));
+  }
+  return Apply(&SL::SValue::shiftRight, lhs, count);
+}
+
+auto Power(Word base, std::string_view exponentBits, bool exponentSigned,
+           bool negativeOne) -> std::optional<Word> {
+  auto exponent = ReadWord(exponentBits.substr(0, kWordWidth));
+  if (exponentSigned && exponentBits.back() == '1') {
+    if (base == 0) {
+      return {};
+    }
+    if (negativeOne && (exponent & 1U) != 0) {
+      return ~Word{0};
+    }
+    return base == 1 || negativeOne ? Word{1} : Word{0};
+  }
+
+  // Multiply modulo 2^64 to keep integer powers exact.
+  // @sa SURELOG::SValue::power, which computes powers in floating point.
+  Word result = 1;
+  for (; exponent != 0; exponent >>= 1U) {
+    if ((exponent & 1U) != 0) {
+      result = Apply(&SL::SValue::mult, result, base);
+    }
+    base = Apply(&SL::SValue::mult, base, base);
+  }
+  return result;
+}
+
+auto FoldOperation(SL::VObjectType operation, std::string_view left,
+                   const IntegralValue& rightOperand, bool isSigned)
+    -> std::optional<Word> {
+  using enum SL::VObjectType;
+  const auto width = left.size();
+  const auto lhs = ReadWord(left);
+  const auto rhsBits = std::string_view(rightOperand.bits);
+  const bool highBits = rhsBits.find('1', kWordWidth) != std::string_view::npos;
+  if (IsShift(operation)) {
+    const auto rhs = highBits ? width : ReadWord(rhsBits.substr(0, kWordWidth));
+    return Shift(lhs, rhs, width, operation, isSigned);
+  }
+  if (highBits) {
+    return {};  // The exponent cannot be represented as one word.
+  }
+  if (operation == paBinOp_MultMult) {
+    return Power(lhs, rhsBits, rightOperand.isSigned,
+                 isSigned && SignExtend(lhs, width) == ~Word{0});
+  }
+  const auto scalar = ScalarOperation(operation);
+  if (scalar == nullptr) {
+    return {};
+  }
+  const auto rhs = ReadWord(rhsBits);
+  if (operation == paBinOp_Div || operation == paBinOp_Percent) {
+    return Divide(scalar, lhs, rhs, width, isSigned,
+                  operation == paBinOp_Percent);
+  }
+  return Apply(scalar, lhs, rhs);
 }
 
 /// Propagate evaluation width to operands that inherit it.
 /// @sa SURELOG::ExprBuilder::evalExpr, which does not take the index width.
-/// @sa UHDM::ExprEval::reduceExpr, whose integer paths use 64-bit arithmetic
-/// and fold signed arithmetic right shifts as unsigned shifts.
 auto EvaluateBits(const IntegralExpression& expression, size_t width,
                   bool isSigned) -> std::string {
   using enum SL::VObjectType;
@@ -444,66 +451,33 @@ auto EvaluateBits(const IntegralExpression& expression, size_t width,
     bits.resize(width, expression.fillsContext || isSigned ? bits.back() : '0');
     return bits;
   }
-  auto bits = EvaluateBits(expression.operands.front(), width, isSigned);
-  if (expression.operands.size() == 1) {
-    if (expression.operation == paUnary_Minus && !bits.empty()) {
-      Negate(bits);
-    }
-    return bits;
+  if (width > kWordWidth) {
+    return {};  // Use structural comparison for wider operations.
   }
-  if (bits.empty()) {
+
+  auto left = EvaluateBits(expression.operands.front(), width, isSigned);
+  if (left.empty()) {
     return {};
   }
-  const auto& rightOperand = expression.operands.back();
-  if (IsShift(expression.operation)) {
-    const auto amount = EvaluateBits(rightOperand, rightOperand.width,
-                                     rightOperand.value.isSigned);
-    return amount.empty() ? std::string{}
-                          : ShiftBits(std::move(bits), amount,
-                                      expression.operation, isSigned);
-  }
-  if (expression.operation == paBinOp_MultMult) {
-    const bool exponentSigned = rightOperand.value.isSigned;
-    auto exponent =
-        EvaluateBits(rightOperand, rightOperand.width, exponentSigned);
-    if (exponent.empty()) {
-      return {};
+  if (expression.operands.size() == 1) {
+    if (expression.operation == paUnary_Minus) {
+      Negate(left);
     }
-    return PowerBits(std::move(bits),
-                     IntegralValue{std::move(exponent), exponentSigned},
-                     isSigned);
+    return left;
   }
-  auto right = EvaluateBits(rightOperand, width, isSigned);
+  const auto& rightOperand = expression.operands.back();
+  const auto operation = expression.operation;
+  const bool usesOwnWidth = RightHasOwnWidth(operation);
+  const bool rightSigned =
+      usesOwnWidth ? rightOperand.value.isSigned : isSigned;
+  auto right = EvaluateBits(
+      rightOperand, usesOwnWidth ? rightOperand.width : width, rightSigned);
   if (right.empty()) {
     return {};
   }
-  if (expression.operation == paBinOp_Div ||
-      expression.operation == paBinOp_Percent) {
-    return DivideBits(std::move(bits), std::move(right), isSigned,
-                      expression.operation);
-  }
-  if (IsBitwise(expression.operation)) {
-    for (size_t index = 0; index < width; ++index) {
-      const bool leftBit = bits.at(index) == '1';
-      const bool rightBit = right.at(index) == '1';
-      bool bit = leftBit != rightBit;
-      if (expression.operation == paBinOp_BitwAnd) {
-        bit = leftBit && rightBit;
-      } else if (expression.operation == paBinOp_BitwOr) {
-        bit = leftBit || rightBit;
-      }
-      bits.at(index) = bit ? '1' : '0';
-    }
-    return bits;
-  }
-  if (expression.operation == paBinOp_Mult) {
-    return MultiplyBits(bits, right);
-  }
-  if (expression.operation == paBinOp_Minus) {
-    Negate(right);
-  }
-  AddBits(bits, right);
-  return bits;
+  const auto word =
+      FoldOperation(operation, left, {std::move(right), rightSigned}, isSigned);
+  return word ? LowBits(WordBits{*word}, width) : std::string{};
 }
 
 }  // namespace

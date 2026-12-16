@@ -16,3 +16,20 @@ module arithmetic_edges;
     values = '{4'hA ^ 4'h3: 1, 9: 2, default: 0}; // expect-error at columns 32
   end
 endmodule
+
+module arithmetic_width_limit;
+  int keys64[bit [63:0]];
+  int keys65[bit [64:0]];
+  int bytes[bit [7:0]];
+
+  initial begin
+    // The target index type sets the width of the same expression.
+    keys64 = '{(2 + 1): 10, 3: 20}; // expect-error at columns 29
+    keys65 = '{(2 + 1): 10, 3: 20};
+    keys65 = '{(2 + 1): 10, (2 + 1): 20}; // expect-error at columns 29
+
+    // A wide literal can still be converted to the narrower index type.
+    bytes = '{65'h1_0000_0000_0000_0002: 10, 2: 20}; // expect-error at columns 46
+    bytes = '{(65'd256 >> 8): 10, 1: 20};
+  end
+endmodule
