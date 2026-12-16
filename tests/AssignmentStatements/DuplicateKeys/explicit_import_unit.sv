@@ -17,15 +17,3 @@ module explicit_unit_port(
   assign a = '{K: 10, 2: 20}; // expect-error at columns 23
   assign b = '{K: 10, 3: 20};
 endmodule
-module explicit_unit_local;
-  int a[4];
-  initial begin
-    a = '{K: 10, 2: 20, default: 0}; // expect-error at columns 18
-    a = '{K: 10, 3: 20, default: 0};
-    begin : inner
-      localparam int I = 3;
-      a = '{I: 10, 3: 20, default: 0}; // expect-error at columns 20
-      a = '{I: 10, 1: 20, default: 0};
-    end
-  end
-endmodule

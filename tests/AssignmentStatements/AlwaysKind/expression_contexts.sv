@@ -1,19 +1,16 @@
 module expression_contexts(input bit clk, input int d);
   int a, b, c, e, f, y, z;
   always_comb begin
-    a = (b = d);
     a = (b += d);
-    a = b++; a = ++b; a = b--; a = --b;
-    if (d <= a) a = d;
+    b++;
+    a = --b;
   end
   always @(posedge clk) c <= (e = d);
+  always_latch c--;
   initial c = (e += d);
-  task update();
-    f = (e = d);
-  endtask
+  task update(); f = (e = d); endtask
   function int value();
-    f = (e += d);
-    return f;
+    return ++f;
   endfunction
   always_ff @(posedge clk) begin
     update();

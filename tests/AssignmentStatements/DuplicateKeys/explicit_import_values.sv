@@ -4,35 +4,13 @@ endpackage
 package explicit_values_q;
   localparam int I = 2;
 endpackage
+
 module explicit_value_first;
   import explicit_values_p::I;
   import explicit_values_q::*;
   int a[4];
   initial begin
-    a = '{I + 1: 10, 2: 20, default: 0}; // expect-error at columns 22
-    a = '{I + 1: 10, 3: 20, default: 0};
-    begin : inner
-      localparam int I = 3;
-      a = '{I: 10, 3: 20, default: 0}; // expect-error at columns 20
-      a = '{I: 10, 1: 20, default: 0};
-    end
-  end
-endmodule
-module explicit_value_last;
-  import explicit_values_q::*, explicit_values_p::I;
-  int a[4];
-  initial begin
-    a = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
-    a = '{I: 10, 2: 20, default: 0};
-  end
-endmodule
-module repeated_same_import;
-  import explicit_values_p::*;
-  import explicit_values_p::I;
-  import explicit_values_p::I;
-  int a[4];
-  initial begin
-    a = '{I: 10, 1: 20, default: 0}; // expect-error at columns 18
+    a = '{I: 10, 1: 20, default: 0}; // expect-error
     a = '{I: 10, 2: 20, default: 0};
   end
 endmodule

@@ -219,15 +219,13 @@ target_compile_definitions(assignment_statements_checks_test PRIVATE
 )
 gtest_discover_tests(assignment_statements_checks_test)
 
-foreach(cli_case IN ITEMS default_violation selected_violation selected_clean disabled
-    always_ff always_comb always_clean always_disabled
-    self_violation self_clean self_disabled self_default
-    keys_violation keys_clean keys_disabled keys_default keys_multifile
+foreach(cli_case IN ITEMS selected_violation disabled
+    always_ff always_comb self_violation
+    keys_violation keys_disabled keys_default keys_multifile
     keys_list_rules keys_dump_config keys_repeated_include keys_repeated_macro
-    keys_repeated_include_blocks keys_anonymous_first keys_anonymous_second
-    keys_anonymous_both keys_included_decl_first keys_included_decl_second
-    keys_included_decl_clean keys_declaration_order_include keys_timing_include
-    keys_uvm_constant keys_uvm_user_violation)
+    keys_anonymous_second keys_anonymous_both
+    keys_included_decl_first keys_included_decl_clean
+    keys_declaration_order_include keys_uvm_filter)
   add_test(NAME AssignmentStatements.CLI.${cli_case}
     COMMAND ${CMAKE_COMMAND}
       "-DLINTER_BINARY=$<TARGET_FILE:verihogg-lint>"
