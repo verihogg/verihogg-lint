@@ -72,6 +72,7 @@
 #include "rules/multiple_bins.h"
 #include "rules/multiple_dot_star_connection.h"
 #include "rules/nof_parameter_override.h"
+#include "rules/one_module_per_file.h"
 #include "rules/parameter_dynamic_array.h"
 #include "rules/parameter_override.h"
 #include "rules/prototype_return_data_type.h"
@@ -254,6 +255,9 @@ const auto allRules = std::to_array<Rule>({
      .description =
          "Instance  of checker is not allowed in procedural code of checker",
      .check = CheckIllegalCheckerInstance},
+    {.idName = "ONE_MODULE_PER_FILE",
+     .description = "Only one class/interface/package/module per file",
+     .check = CheckOneModulePerFile},
 });
 
 constexpr size_t AllRulesSize = allRules.size();
