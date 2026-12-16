@@ -386,17 +386,16 @@ auto Shift(Word lhs, Word count, size_t width, SL::VObjectType operation,
   return Apply(&SL::SValue::shiftRight, lhs, count);
 }
 
-auto Power(Word base, std::string_view exponentBits, bool exponentSigned,
-           bool negativeOne) -> std::optional<Word> {
-  auto exponent = ReadWord(exponentBits.substr(0, kWordWidth));
-  if (exponentSigned && exponentBits.back() == '1') {
+auto Power(Word base, bool baseIsNegativeOne, Word exponent,
+           bool exponentIsNegative) -> std::optional<Word> {
+  if (exponentIsNegative) {
     if (base == 0) {
       return {};
     }
-    if (negativeOne && (exponent & 1U) != 0) {
+    if (baseIsNegativeOne && (exponent & 1U) != 0) {
       return ~Word{0};
     }
-    return base == 1 || negativeOne ? Word{1} : Word{0};
+    return base == 1 || baseIsNegativeOne ? Word{1} : Word{0};
   }
 
   // Multiply modulo 2^64 to keep integer powers exact.
@@ -412,27 +411,28 @@ auto Power(Word base, std::string_view exponentBits, bool exponentSigned,
 }
 
 auto FoldOperation(SL::VObjectType operation, std::string_view left,
-                   const IntegralValue& rightOperand, bool isSigned)
+                   bool isSigned, std::string_view right, bool rightSigned)
     -> std::optional<Word> {
   using enum SL::VObjectType;
   const auto width = left.size();
   const auto lhs = ReadWord(left);
-  const auto rhsBits = std::string_view(rightOperand.bits);
-  const bool highBits = rhsBits.find('1', kWordWidth) != std::string_view::npos;
-  if (IsShift(operation)) {
-    const auto rhs = highBits ? width : ReadWord(rhsBits.substr(0, kWordWidth));
-    return Shift(lhs, rhs, width, operation, isSigned);
-  }
-  if (highBits) {
+  const bool shift = IsShift(operation);
+  const bool highBits = right.find('1', kWordWidth) != std::string_view::npos;
+  if (highBits && !shift) {
     return {};  // The exponent cannot be represented as one word.
   }
+  const auto rhs = highBits ? width : ReadWord(right.substr(0, kWordWidth));
+  if (shift) {
+    return Shift(lhs, rhs, width, operation, isSigned);
+  }
   if (operation == paBinOp_MultMult) {
-    return Power(lhs, rhsBits, rightOperand.isSigned,
-                 isSigned && SignExtend(lhs, width) == ~Word{0});
+    const bool baseIsNegativeOne =
+        isSigned && SignExtend(lhs, width) == ~Word{0};
+    return Power(lhs, baseIsNegativeOne, rhs,
+                 rightSigned && right.back() == '1');
   }
   const auto scalar = ScalarOperation(operation);
   assert(scalar != nullptr);  // ParseIntegral rejects unsupported operators.
-  const auto rhs = ReadWord(rhsBits);
   if (operation == paBinOp_Div || operation == paBinOp_Percent) {
     return Divide(scalar, lhs, rhs, width, isSigned,
                   operation == paBinOp_Percent);
@@ -475,7 +475,7 @@ auto EvaluateBits(const IntegralExpression& expression, size_t width,
     return {};
   }
   const auto word =
-      FoldOperation(operation, left, {std::move(right), rightSigned}, isSigned);
+      FoldOperation(operation, left, isSigned, right, rightSigned);
   return word ? LowBits(WordBits{*word}, width) : std::string{};
 }
 
