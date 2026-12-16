@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <cassert>
 #include <charconv>
 #include <cstdint>
 #include <limits>
@@ -430,9 +431,7 @@ auto FoldOperation(SL::VObjectType operation, std::string_view left,
                  isSigned && SignExtend(lhs, width) == ~Word{0});
   }
   const auto scalar = ScalarOperation(operation);
-  if (scalar == nullptr) {
-    return {};
-  }
+  assert(scalar != nullptr);  // ParseIntegral rejects unsupported operators.
   const auto rhs = ReadWord(rhsBits);
   if (operation == paBinOp_Div || operation == paBinOp_Percent) {
     return Divide(scalar, lhs, rhs, width, isSigned,
