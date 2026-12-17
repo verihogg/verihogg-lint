@@ -1,0 +1,1060 @@
+#include "duplicate_assignment_pattern_key_resolution.h"
+
+#include <Surelog/Design/FileContent.h>
+
+#include <algorithm>
+#include <array>
+#include <ranges>
+#include <utility>
+
+namespace ln0813::detail {
+
+auto AnsiPortName(const SL::FileContent* file, SL::NodeId port) -> SL::NodeId {
+  using enum SL::VObjectType;
+  const auto header = file->Child(port);
+  const auto name = header ? file->Sibling(header) : SL::NodeId{};
+  return header &&
+                 (file->Type(header) == paNet_port_header ||
+                  file->Type(header) == paVariable_port_header) &&
+                 name && file->Type(name) == slStringConst
+             ? name
+             : SL::NodeId{};
+}
+
+auto IsPortName(const SL::FileContent* file, SL::NodeId name) -> bool {
+  using enum SL::VObjectType;
+  if (!name || file->Type(name) != slStringConst) {
+    return false;
+  }
+  const auto parent = file->Parent(name);
+  return parent && ((file->Type(parent) == paAnsi_port_declaration &&
+                     AnsiPortName(file, parent) == name) ||
+                    file->Type(parent) == paList_of_port_identifiers ||
+                    file->Type(parent) == paList_of_variable_port_identifiers);
+}
+
+namespace {
+auto PortTypeNode(const SL::FileContent* file, SL::NodeId name) -> SL::NodeId {
+  using enum SL::VObjectType;
+  const auto declaration = file->Parent(name);
+  if (file->Type(declaration) != paAnsi_port_declaration) {
+    const auto owner = file->Parent(declaration);
+    const auto types =
+        file->sl_collect_all(file->Child(owner), paData_type_or_implicit);
+    return types.size() == 1 ? types.front() : SL::NodeId{};
+  }
+  SL::NodeId inheritedType;
+  const auto ports = file->Parent(declaration);
+  for (auto port = file->Child(ports); port; port = file->Sibling(port)) {
+    const auto header = file->Child(port);
+    if (!AnsiPortName(file, port)) {
+      inheritedType = {};
+    } else {
+      const auto types = file->sl_collect_all(header, paData_type_or_implicit);
+      const auto type = types.size() == 1 ? types.front() : SL::NodeId{};
+      const auto headerChild = file->Child(header);
+      // A comma-only port has an empty net header even after a var port.
+      // Explicit direction/net/var/type syntax starts a new header instead.
+      const bool inherits =
+          type && !file->Child(type) &&
+          file->Type(header) == paNet_port_header && headerChild &&
+          file->Type(headerChild) == paNet_port_type &&
+          !file->Sibling(headerChild) && file->Child(headerChild) == type &&
+          !file->Sibling(type);
+      if (!inherits) {
+        inheritedType = type;
+      }
+    }
+    if (port == declaration) {
+      return inheritedType;
+    }
+  }
+  return {};
+}
+
+auto PackedDimensions(const SL::FileContent* file, SL::NodeId modifier,
+                      IntegralTypeInfo result, const ConstantLookup& lookup)
+    -> std::optional<IntegralTypeInfo> {
+  using enum SL::VObjectType;
+  for (; modifier; modifier = file->Sibling(modifier)) {
+    if (file->Type(modifier) != paPacked_dimension) {
+      return {};
+    }
+    const auto range = file->Child(modifier);
+    if (!range || file->Type(range) != paConstant_range) {
+      return {};
+    }
+    const auto left = file->Child(range);
+    const auto right = left ? file->Sibling(left) : SL::NodeId{};
+    const auto leftValue = EvaluateIntegral(file, left, lookup, 0);
+    const auto rightValue = EvaluateIntegral(file, right, lookup, 0);
+    const auto first = leftValue ? SmallInteger(*leftValue) : std::nullopt;
+    const auto last = rightValue ? SmallInteger(*rightValue) : std::nullopt;
+    if (!first || !last) {
+      return {};
+    }
+    const auto dimensionWidth =
+        static_cast<size_t>(std::max(*first, *last) - std::min(*first, *last)) +
+        1;
+    if (dimensionWidth > kMaximumWidth / result.width) {
+      return {};
+    }
+    result.width *= dimensionWidth;
+    result.rightBound = *last;
+    result.ascending = *first < *last;
+    ++result.dimensions;
+  }
+  return result;
+}
+
+auto IntegralType(const SL::FileContent* file, SL::NodeId type,
+                  const ConstantLookup& lookup)
+    -> std::optional<IntegralTypeInfo> {
+  using enum SL::VObjectType;
+  if (!type) {
+    return {};
+  }
+  if (file->Type(type) == paData_type_or_implicit) {
+    auto child = file->Child(type);
+    if (!child) {
+      return {};
+    }
+    if (file->Type(child) == paData_type) {
+      type = child;
+    } else {
+      bool isSigned = false;
+      if (file->Type(child) == paSigning_Signed ||
+          file->Type(child) == paSigning_Unsigned) {
+        isSigned = file->Type(child) == paSigning_Signed;
+        child = file->Sibling(child);
+      }
+      if (!child) {
+        // A sign-only declaration derives its width from the initializer.
+        return IntegralTypeInfo{0, isSigned, 0, false, 1};
+      }
+      return PackedDimensions(file, child, {1, isSigned, 0}, lookup);
+    }
+  }
+  const bool wrapped = file->Type(type) == paData_type;
+  const auto base = wrapped ? file->Child(type) : type;
+  if (!base) {
+    return {};
+  }
+  constexpr size_t kByteWidth = 8;
+  constexpr size_t kShortWidth = 16;
+  constexpr size_t kLongWidth = 64;
+  size_t width = 1;
+  bool isSigned = true;
+  switch (file->Type(base)) {
+    case paIntegerAtomType_Byte:
+      width = kByteWidth;
+      break;
+    case paIntegerAtomType_Shortint:
+      width = kShortWidth;
+      break;
+    case paIntegerAtomType_Int:
+    case paIntegerAtomType_Integer:
+      width = kMinimumUnsizedWidth;
+      break;
+    case paIntegerAtomType_LongInt:
+      width = kLongWidth;
+      break;
+    case paIntegerAtomType_Time:
+      width = kLongWidth;
+      isSigned = false;
+      break;
+    case paIntVec_TypeBit:
+    case paIntVec_TypeLogic:
+    case paIntVec_TypeReg:
+      isSigned = false;
+      break;
+    default:
+      return {};
+  }
+  const bool atom = file->Type(base) != paIntVec_TypeBit &&
+                    file->Type(base) != paIntVec_TypeLogic &&
+                    file->Type(base) != paIntVec_TypeReg;
+  auto modifier = wrapped ? file->Sibling(base) : SL::NodeId{};
+  if (modifier && (file->Type(modifier) == paSigning_Signed ||
+                   file->Type(modifier) == paSigning_Unsigned)) {
+    isSigned = file->Type(modifier) == paSigning_Signed;
+    modifier = file->Sibling(modifier);
+  }
+  IntegralTypeInfo result{width, isSigned, 0, false, atom ? size_t{1} : 0};
+  return PackedDimensions(file, modifier, result, lookup);
+}
+
+auto IsEmptyConstantSelect(const SL::FileContent* file, SL::NodeId select)
+    -> bool {
+  using enum SL::VObjectType;
+  const auto bit = file->Child(select);
+  return file->Type(select) == paConstant_select && !file->Sibling(select) &&
+         bit && file->Type(bit) == paConstant_bit_select && !file->Child(bit) &&
+         !file->Sibling(bit);
+}
+
+auto ReadIndexTypeReference(const SL::FileContent* file, SL::NodeId node)
+    -> IndexTypeReference {
+  using enum SL::VObjectType;
+  bool mayNameDimension = true;
+  while (node) {
+    const auto type = file->Type(node);
+    if (type == slStringConst) {
+      return {{}, file->SymName(node), mayNameDimension};
+    }
+    if (type == paPackage_scope || type == paClass_scope) {
+      auto package = file->Child(node);
+      if (type == paClass_scope && package &&
+          file->Type(package) == paClass_type && !file->Sibling(package)) {
+        package = file->Child(package);
+      }
+      const auto name = file->Sibling(node);
+      if (!package || file->Type(package) != slStringConst ||
+          file->Sibling(package) || !name ||
+          file->Type(name) != slStringConst) {
+        return {{}, {}, mayNameDimension};
+      }
+      const auto select = file->Sibling(name);
+      if (select && !IsEmptyConstantSelect(file, select)) {
+        return {{}, {}, mayNameDimension};
+      }
+      return {file->SymName(package), file->SymName(name), mayNameDimension};
+    }
+    switch (type) {
+      case paConstant_expression:
+      case paConstant_primary:
+      case paPrimary_literal:
+        break;
+      case paData_type:
+      case paData_type_or_implicit:
+      case paCasting_type:
+      case paSimple_type:
+      case paPs_type_identifier:
+      case paInteger_type:
+      case paConstant_param_expression:
+      case paConstant_mintypmax_expression:
+        // These wrappers are supported for type lookup, not for detecting a
+        // name in a dimension expression.
+        mayNameDimension = false;
+        break;
+      default:
+        return {};
+    }
+    const auto child = file->Child(node);
+    if (!child) {
+      return {};
+    }
+    const auto next = file->Sibling(child);
+    if (next && file->Type(child) != paPackage_scope &&
+        file->Type(child) != paClass_scope) {
+      return {{},
+              {},
+              mayNameDimension && file->Type(child) == slStringConst &&
+                  IsEmptyConstantSelect(file, next)};
+    }
+    node = child;
+  }
+  return {};
+}
+
+// Stop at scopes whose bindings are not represented by this lookup.
+auto LexicalScope(const SL::FileContent* file, SL::NodeId child) -> SL::NodeId {
+  using enum SL::VObjectType;
+  if (file->Type(child) == paPackage_declaration) {
+    return {};  // Compilation-unit declarations are not visible in packages.
+  }
+  for (auto node = file->Parent(child); node; node = file->Parent(node)) {
+    switch (file->Type(node)) {
+      case paSource_text:
+      case paModule_declaration:
+      case paPackage_declaration:
+      case paSeq_block:
+      case paPar_block:
+        return node;
+      case paFunction_declaration:
+      case paTask_declaration:
+      case paLoop_generate_construct:
+      case paConditional_generate_construct:
+      case paGenerate_region:
+      case paGenerate_begin_end_block:
+      case paClass_declaration:
+      case paInterface_class_declaration:
+      case paInterface_declaration:
+      case paProgram_declaration:
+      case paChecker_declaration:
+        return {};
+      case paLoop_statement:
+        for (auto part = file->Child(node); part; part = file->Sibling(part)) {
+          if (file->Type(part) == paFor_initialization ||
+              file->Type(part) == paFOREACH ||
+              file->Type(part) == paLoop_variables) {
+            return {};
+          }
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  return {};
+}
+
+constexpr std::array kScopedItems{
+    SL::VObjectType::paPackage_import_item,
+    SL::VObjectType::paVariable_decl_assignment,
+    SL::VObjectType::paNet_decl_assignment,
+    SL::VObjectType::paEnum_name_declaration,
+    SL::VObjectType::paType_declaration,
+    SL::VObjectType::paParam_assignment,
+    SL::VObjectType::paClass_declaration,
+    SL::VObjectType::paInterface_class_declaration};
+
+auto DeclarationName(const SL::FileContent* file, SL::NodeId declaration)
+    -> SL::NodeId {
+  using enum SL::VObjectType;
+  auto name = file->Child(declaration);
+  if (name && file->Type(declaration) == paType_declaration) {
+    name = file->Sibling(name);
+  } else if (file->Type(declaration) == paClass_declaration ||
+             file->Type(declaration) == paInterface_class_declaration) {
+    while (name && file->Type(name) != slStringConst) {
+      name = file->Sibling(name);
+    }
+  }
+  return name && file->Type(name) == SL::VObjectType::slStringConst
+             ? name
+             : SL::NodeId{};
+}
+
+auto IsTypeDeclaration(const SL::FileContent* file, SL::NodeId declaration)
+    -> bool {
+  using enum SL::VObjectType;
+  const auto kind = file->Type(declaration);
+  if (kind == paType_declaration || kind == paClass_declaration ||
+      kind == paInterface_class_declaration) {
+    return true;
+  }
+  // Short parameter-port declarations have no Param_assignment wrapper.
+  // Their identifiers are direct children of List_of_type_assignments.
+  if (kind == slStringConst) {
+    const auto parent = file->Parent(declaration);
+    return parent && file->Type(parent) == paList_of_type_assignments;
+  }
+  if (kind != paParam_assignment) {
+    return false;
+  }
+  auto owner = file->Parent(declaration);
+  while (owner && file->Type(owner) == paList_of_param_assignments) {
+    owner = file->Parent(owner);
+  }
+  const auto keyword = owner ? file->Child(owner) : SL::NodeId{};
+  return owner &&
+         (file->Type(owner) == paParameter_declaration ||
+          file->Type(owner) == paLocal_parameter_declaration) &&
+         keyword && file->Type(keyword) == paTYPE;
+}
+
+auto ParameterOwner(const SL::FileContent* file, SL::NodeId declaration)
+    -> SL::NodeId {
+  const auto list = file->Parent(declaration);
+  return list ? file->Parent(list) : SL::NodeId{};
+}
+
+auto IsLocalParameter(const SL::FileContent* file, SL::NodeId declaration)
+    -> bool {
+  using enum SL::VObjectType;
+  const auto owner = ParameterOwner(file, declaration);
+  if (!owner) {
+    return false;
+  }
+  if (file->Type(owner) == paLocal_parameter_declaration) {
+    return true;
+  }
+  if (file->Type(owner) == paParameter_declaration) {
+    const auto parent = file->Parent(owner);
+    if (parent && file->Type(parent) == paParameter_port_declaration) {
+      return false;
+    }
+    const auto scope = LexicalScope(file, declaration);
+    if (!scope) {
+      return false;
+    }
+    if (file->Type(scope) != paModule_declaration) {
+      return true;
+    }
+    // A parameter port list makes body parameters local, including #().
+    const auto header = file->Child(scope);
+    return header &&
+           !file->sl_collect_all(header, paParameter_port_list).empty();
+  }
+  if (file->Type(owner) != paParameter_port_declaration) {
+    return false;
+  }
+  bool local = false;
+  const auto ports = file->Parent(owner);
+  for (auto port = ports ? file->Child(ports) : SL::NodeId{}; port;
+       port = file->Sibling(port)) {
+    const auto child = file->Child(port);
+    if (child && file->Type(child) == paLocal_parameter_declaration) {
+      local = true;
+    } else if (child && file->Type(child) == paParameter_declaration) {
+      local = false;
+    }
+    if (port == owner) {
+      return local;
+    }
+  }
+  return false;
+}
+
+auto IsCompilationUnitItem(const SL::FileContent* file, SL::NodeId node)
+    -> bool {
+  using enum SL::VObjectType;
+  // Only declaration wrappers may separate a unit item from Source_text.
+  for (auto parent = file->Parent(node); parent;
+       parent = file->Parent(parent)) {
+    switch (file->Type(parent)) {
+      case paData_declaration:
+      case paList_of_param_assignments:
+      case paParameter_declaration:
+      case paLocal_parameter_declaration:
+      case paPackage_import_declaration:
+      case paPackage_or_generate_item_declaration:
+      case paPackage_item:
+        break;
+      case paDescription: {
+        const auto source = file->Parent(parent);
+        return source && file->Type(source) == paSource_text;
+      }
+      default:
+        return false;
+    }
+  }
+  return false;
+}
+
+auto ImportedName(const SL::FileContent* file, SL::NodeId import)
+    -> std::optional<std::string_view> {
+  const auto package = file->Child(import);
+  const auto name = package ? file->Sibling(package) : SL::NodeId{};
+  if (name && file->Type(name) == SL::VObjectType::slStringConst &&
+      !file->Sibling(name)) {
+    return file->SymName(name);
+  }
+  return {};
+}
+
+}  // namespace
+
+Declarations::Declarations(std::span<const SL::FileContent* const> files) {
+  using enum SL::VObjectType;
+  static const SL::VObjectTypeUnorderedSet kDeclarationNodes{
+      paClass_declaration,   paInterface_class_declaration,
+      paType_declaration,    paParam_assignment,
+      paPackage_import_item, paPackage_declaration};
+  for (const auto* file : files) {
+    if (!file || !file->getRootNode()) {
+      continue;
+    }
+    for (const auto node :
+         file->sl_collect_all(file->getRootNode(), kDeclarationNodes)) {
+      const auto kind = file->Type(node);
+      if (kind == paPackage_declaration) {
+        const auto keyword = file->Child(node);
+        const auto name = keyword ? file->Sibling(keyword) : SL::NodeId{};
+        if (name && file->Type(name) == slStringConst) {
+          auto [entry, unique] =
+              packageSites_.try_emplace(file->SymName(name), file, node);
+          if (!unique) {
+            entry->second = {};
+          }
+        }
+      } else if (IsCompilationUnitItem(file, node)) {
+        if (kind == paPackage_import_item) {
+          if (ImportedName(file, node)) {
+            unitDeclarations_.emplace_back(file,
+                                           file->Sibling(file->Child(node)));
+          } else {
+            unitWildcardImports_.emplace_back(file, node);
+          }
+        } else if (IsTypeDeclaration(file, node)) {
+          if (const auto name = DeclarationName(file, node)) {
+            unitDeclarations_.emplace_back(file, name);
+          }
+        }
+      }
+    }
+  }
+}
+
+auto Declarations::Find(const SL::FileContent* file, SL::NodeId use,
+                        std::string_view name) -> SL::NodeId {
+  using enum SL::VObjectType;
+  for (auto scope = LexicalScope(file, use); scope;
+       scope = LexicalScope(file, scope)) {
+    if (const auto declaration = BindingAt(file, scope, name, use)) {
+      return *declaration;
+    }
+    if (ImportedScope(file, scope, name, use) ||
+        EnumMayHide(file, scope, name, use)) {
+      return {};
+    }
+  }
+  return {};
+}
+
+auto Declarations::ResolveType(const SL::FileContent* file, SL::NodeId node)
+    -> std::optional<IntegralTypeInfo> {
+  auto type = ResolveArrayType(file, node);
+  return type.dimensions.empty() ? type.integral : std::nullopt;
+}
+
+auto Declarations::ResolveArrayType(const SL::FileContent* file,
+                                    SL::NodeId node) -> ResolvedArrayType {
+  using enum SL::VObjectType;
+  ResolvedArrayType result;
+  if (node && file->Type(node) == paData_type_or_implicit) {
+    const auto child = file->Child(node);
+    if (child && file->Type(child) == paData_type) {
+      node = child;
+    }
+  }
+  std::set<Site> visited;
+  while (node && visited.emplace(file, node).second) {
+    const auto reference = ReadIndexTypeReference(file, node);
+    if (reference.name.empty()) {
+      // A bare casting type may wrap a builtin integer atom.
+      while (node && (file->Type(node) == paCasting_type ||
+                      file->Type(node) == paSimple_type ||
+                      file->Type(node) == paInteger_type)) {
+        node = file->Child(node);
+      }
+      result.integral = IntegralType(file, node, ConstantLookupAt(file, node));
+      return result;
+    }
+    SL::NodeId declaration;
+    if (reference.package.empty()) {
+      std::tie(file, declaration) =
+          FindTypeDeclaration(file, node, reference.name);
+    } else {
+      const auto site = packageSites_.find(reference.package);
+      if (site == packageSites_.end() || !site->second.first ||
+          !PackageIsVisible(file, node, reference.package)) {
+        return result;
+      }
+      const auto [packageFile, scope] = site->second;
+      const auto& bindings = InScope(packageFile, scope).bindings;
+      const auto binding = bindings.find(reference.name);
+      if (binding == bindings.end()) {
+        return result;
+      }
+      file = packageFile;
+      declaration = binding->second;
+    }
+    if (!declaration) {
+      return result;
+    }
+    if (file->Type(declaration) == paType_declaration) {
+      node = file->Child(declaration);
+      const auto name = node ? file->Sibling(node) : SL::NodeId{};
+      if (!name || file->Type(node) != paData_type ||
+          file->SymName(name) != reference.name) {
+        return result;
+      }
+      for (auto dimension = file->Sibling(name); dimension;
+           dimension = file->Sibling(dimension)) {
+        if (file->Type(dimension) != paVariable_dimension) {
+          return result;
+        }
+        result.dimensions.push_back({file, dimension});
+      }
+    } else if (IsTypeDeclaration(file, declaration) &&
+               IsLocalParameter(file, declaration)) {
+      const auto name = file->Type(declaration) == slStringConst
+                            ? declaration
+                            : DeclarationName(file, declaration);
+      node = name ? file->Sibling(name) : SL::NodeId{};
+      if (node && file->Type(node) == paConstant_param_expression) {
+        const auto child = file->Child(node);
+        node = child && !file->Sibling(child) ? child : SL::NodeId{};
+      }
+      if (!node || (file->Type(declaration) == slStringConst &&
+                    file->Type(node) != paData_type)) {
+        return result;
+      }
+    } else {
+      // A replaceable type parameter has no single known default here.
+      return result;
+    }
+  }
+  return result;
+}
+
+auto Declarations::IsConstantReference(const SL::FileContent* file,
+                                       SL::NodeId use,
+                                       const IndexTypeReference& reference)
+    -> bool {
+  return ConstantLookupAt(file, use)(reference.package, reference.name) !=
+         nullptr;
+}
+
+auto Declarations::Evaluate(const SL::FileContent* file, SL::NodeId node,
+                            size_t width) -> std::optional<IntegralValue> {
+  return EvaluateIntegral(file, node, ConstantLookupAt(file, node), width);
+}
+
+// This ordered relation compares two AST nodes in the same file.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+auto Declarations::Precedes(const SL::FileContent* file, SL::NodeId declaration,
+                            SL::NodeId use) -> bool {
+  if (!use) {
+    return true;  // A completed package exposes all of its own members.
+  }
+  auto [entry, inserted] = order_.try_emplace(file);
+  auto& order = entry->second;
+  if (inserted) {
+    // Expanded AST order distinguishes repeated include and macro positions.
+    // Build it only for files whose declaration order is queried.
+    std::vector<SL::NodeId> pending;
+    if (const auto root = file->getRootNode()) {
+      pending.push_back(root);
+    }
+    while (!pending.empty()) {
+      const auto node = pending.back();
+      pending.pop_back();
+      order.emplace(node, order.size());
+      if (const auto sibling = file->Sibling(node)) {
+        pending.push_back(sibling);
+      }
+      if (const auto child = file->Child(node)) {
+        pending.push_back(child);
+      }
+    }
+  }
+  const auto declared = order.find(declaration);
+  const auto used = order.find(use);
+  return declared != order.end() && used != order.end() &&
+         declared->second < used->second;
+}
+
+auto Declarations::BindingAt(const SL::FileContent* file, SL::NodeId scope,
+                             std::string_view name, SL::NodeId use)
+    -> std::optional<SL::NodeId> {
+  const auto& bindings = InScope(file, scope).bindings;
+  const auto entry = bindings.find(name);
+  if (entry == bindings.end()) {
+    return {};
+  }
+  const auto declaration = entry->second;
+  const auto identifier =
+      declaration && file->Type(declaration) != SL::VObjectType::slStringConst
+          ? DeclarationName(file, declaration)
+          : declaration;
+  // An ambiguous binding still hides outer declarations.
+  return !declaration || Precedes(file, identifier, use)
+             ? std::optional{declaration}
+             : std::nullopt;
+}
+
+auto Declarations::EnumMayHide(const SL::FileContent* file, SL::NodeId scope,
+                               std::string_view name, SL::NodeId use) -> bool {
+  return std::ranges::any_of(InScope(file, scope).enumNames, [&](auto node) {
+    const auto identifier = file->Child(node);
+    if (!Precedes(file, identifier, use)) {
+      return false;
+    }
+    const auto prefix = file->SymName(identifier);
+    if (!name.starts_with(prefix) || name.size() == prefix.size()) {
+      return false;
+    }
+    return std::ranges::all_of(name.substr(prefix.size()), [](char digit) {
+      return digit >= '0' && digit <= '9';
+    });
+  });
+}
+
+auto Declarations::PackageForImport(const SL::FileContent* file,
+                                    SL::NodeId import) const -> Site {
+  const auto site = packageSites_.find(file->SymName(file->Child(import)));
+  return site != packageSites_.end() ? site->second : Site{};
+}
+
+auto Declarations::WildcardMayBind(const Site& package, std::string_view name)
+    -> bool {
+  const auto [packageFile, scope] = package;
+  if (!packageFile) {
+    return true;
+  }
+  return InScope(packageFile, scope).bindings.contains(name) ||
+         EnumMayHide(packageFile, scope, name) ||
+         !packageFile
+              ->sl_collect_all(scope,
+                               SL::VObjectType::paPackage_import_declaration)
+              .empty() ||
+         !packageFile
+              ->sl_collect_all(scope,
+                               SL::VObjectType::paPackage_export_declaration)
+              .empty();
+}
+
+auto Declarations::ImportedScope(const SL::FileContent* file, SL::NodeId scope,
+                                 std::string_view name, SL::NodeId use)
+    -> std::optional<Site> {
+  std::optional<Site> explicitScope;
+  std::optional<Site> wildcardScope;
+  for (const auto import : InScope(file, scope).imports) {
+    if (!Precedes(file, import, use)) {
+      continue;
+    }
+    const auto imported = ImportedName(file, import);
+    if (imported ? *imported != name : explicitScope.has_value()) {
+      continue;
+    }
+    const auto package = PackageForImport(file, import);
+    if (!imported && !WildcardMayBind(package, name)) {
+      continue;
+    }
+    auto& candidate = imported ? explicitScope : wildcardScope;
+    candidate = candidate && *candidate != package ? Site{} : package;
+  }
+  // An explicit import takes precedence even if its package is unresolved.
+  return explicitScope ? explicitScope : wildcardScope;
+}
+
+auto Declarations::FindTypeDeclaration(const SL::FileContent* file,
+                                       SL::NodeId use, std::string_view name)
+    -> Site {
+  for (auto scope = LexicalScope(file, use); scope;
+       scope = LexicalScope(file, scope)) {
+    if (const auto declaration = BindingAt(file, scope, name, use)) {
+      return {file, *declaration};
+    }
+    if (EnumMayHide(file, scope, name, use)) {
+      return {};
+    }
+    const auto imported = ImportedScope(file, scope, name, use);
+    if (!imported) {
+      continue;
+    }
+    const auto [packageFile, packageScope] = *imported;
+    if (!packageFile) {
+      return {};
+    }
+    const auto& bindings = InScope(packageFile, packageScope).bindings;
+    const auto declaration = bindings.find(name);
+    return declaration != bindings.end() && declaration->second &&
+                   IsTypeDeclaration(packageFile, declaration->second)
+               ? Site{packageFile, declaration->second}
+               : Site{};
+  }
+  return {};
+}
+
+auto Declarations::PackageIsVisible(const SL::FileContent* file, SL::NodeId use,
+                                    std::string_view name) -> bool {
+  using enum SL::VObjectType;
+  for (auto scope = LexicalScope(file, use); scope;
+       scope = LexicalScope(file, scope)) {
+    // The grammar can use class qualification for a package reference.
+    // A visible declaration or import can change what the prefix denotes.
+    if (const auto declaration = BindingAt(file, scope, name, use);
+        declaration &&
+        (!*declaration || IsTypeDeclaration(file, *declaration))) {
+      return false;
+    }
+    if (ImportedScope(file, scope, name, use)) {
+      return false;
+    }
+    if (file->Type(scope) == paPackage_declaration) {
+      return true;  // Packages cannot see compilation-unit declarations.
+    }
+    if (file->Type(scope) == paModule_declaration ||
+        file->Type(scope) == paSource_text) {
+      return std::ranges::none_of(unitDeclarations_,
+                                  [&](const Site& site) {
+                                    return site.first->SymName(site.second) ==
+                                               name &&
+                                           (site.first != file ||
+                                            Precedes(file, site.second, use));
+                                  }) &&
+             std::ranges::none_of(unitWildcardImports_, [&](const Site& site) {
+               return (site.first != file ||
+                       Precedes(file, site.second, use)) &&
+                      WildcardMayBind(PackageForImport(site.first, site.second),
+                                      name);
+             });
+    }
+  }
+  return false;
+}
+
+auto Declarations::ConstantLookupAt(const SL::FileContent* file, SL::NodeId use)
+    -> ConstantLookup {
+  return [this, file, use](std::string_view package,
+                           std::string_view name) -> const IntegralValue* {
+    if (package.empty()) {
+      return FindConstant(file, LexicalScope(file, use), use, name);
+    }
+    const auto entry = packageSites_.find(package);
+    if (entry == packageSites_.end() || !entry->second.first ||
+        !PackageIsVisible(file, use, package)) {
+      return nullptr;
+    }
+    return FindConstant(entry->second.first, entry->second.second, {}, name);
+  };
+}
+
+auto Declarations::InScope(const SL::FileContent* file, SL::NodeId scope)
+    -> const ScopeDeclarations& {
+  auto [entry, inserted] = scopes_.try_emplace({file, scope});
+  if (inserted) {
+    auto& [bindings, imports, enumNames] = entry->second;
+    const auto bind = [&](SL::NodeId name, SL::NodeId declaration) {
+      auto [binding, unique] =
+          bindings.try_emplace(file->SymName(name), declaration);
+      if (!unique) {
+        binding->second = {};
+      }
+    };
+    for (const auto kind : kScopedItems) {
+      for (const auto declaration : file->sl_collect_all(scope, kind)) {
+        if (LexicalScope(file, declaration) != scope) {
+          continue;
+        }
+        if (kind == SL::VObjectType::paPackage_import_item) {
+          imports.push_back(declaration);
+          continue;
+        }
+        if (kind == SL::VObjectType::paEnum_name_declaration) {
+          enumNames.push_back(declaration);
+        }
+        if (const auto name = DeclarationName(file, declaration)) {
+          bind(name, declaration);
+        }
+      }
+    }
+    const auto bindPort = [&](SL::NodeId name) {
+      if (!name || LexicalScope(file, name) != scope) {
+        return;
+      }
+      const auto found = bindings.find(file->SymName(name));
+      if (found != bindings.end() && found->second &&
+          file->Type(file->Parent(name)) !=
+              SL::VObjectType::paAnsi_port_declaration &&
+          (file->Type(found->second) ==
+               SL::VObjectType::paVariable_decl_assignment ||
+           file->Type(found->second) ==
+               SL::VObjectType::paNet_decl_assignment)) {
+        // A non-ANSI port and its completing variable/net declaration
+        // describe the same object, not two ambiguous declarations.
+        return;
+      }
+      bind(name, name);
+    };
+    for (const auto port : file->sl_collect_all(
+             scope, SL::VObjectType::paAnsi_port_declaration)) {
+      bindPort(AnsiPortName(file, port));
+    }
+    for (const auto kind :
+         {SL::VObjectType::paList_of_port_identifiers,
+          SL::VObjectType::paList_of_variable_port_identifiers}) {
+      for (const auto list : file->sl_collect_all(scope, kind)) {
+        for (auto name = file->Child(list); name; name = file->Sibling(name)) {
+          if (IsPortName(file, name)) {
+            bindPort(name);
+          }
+        }
+      }
+    }
+    for (const auto list : file->sl_collect_all(
+             scope, SL::VObjectType::paList_of_type_assignments)) {
+      if (LexicalScope(file, list) != scope) {
+        continue;
+      }
+      for (auto name = file->Child(list); name; name = file->Sibling(name)) {
+        if (file->Type(name) == SL::VObjectType::slStringConst) {
+          // Visit only declared names, never references inside default types.
+          bind(name, name);
+        }
+      }
+    }
+  }
+  return entry->second;
+}
+
+auto Declarations::ConstantValue(const SL::FileContent* file,
+                                 SL::NodeId declaration)
+    -> const IntegralValue* {
+  using enum SL::VObjectType;
+  if (!declaration || file->Type(declaration) != paParam_assignment ||
+      IsTypeDeclaration(file, declaration) ||
+      !IsLocalParameter(file, declaration)) {
+    return nullptr;
+  }
+  const Site site{file, declaration};
+  if (const auto found = constants_.find(site); found != constants_.end()) {
+    return &found->second;
+  }
+  if (!resolvingConstants_.insert(site).second) {
+    return nullptr;
+  }
+  const auto owner = ParameterOwner(file, declaration);
+  const auto typeNode = owner ? file->Child(owner) : SL::NodeId{};
+  const auto expression = file->Sibling(file->Child(declaration));
+  const auto type = ResolveType(file, typeNode);
+  std::optional<IntegralValue> value;
+  if (expression && (type || !typeNode || !file->Child(typeNode))) {
+    // Dependencies are resolved at this declaration's initializer, never
+    // against the environment of a later reference to the constant.
+    const auto initializer =
+        ParseIntegral(file, expression, ConstantLookupAt(file, expression));
+    if (initializer) {
+      auto width = type ? type->width : 0;
+      // An unsized initializer gives an implicit parameter at least 32 bits
+      // (6.20.2). Keep its fill semantics until that width is established.
+      // Unary/binary results have their own size, unlike a bare fill literal.
+      if (width == 0 && initializer->fillsContext) {
+        width = kMinimumUnsizedWidth;
+      }
+      value = EvaluateIntegral(*initializer, width);
+    }
+  }
+  resolvingConstants_.erase(site);
+  if (!value) {
+    return nullptr;
+  }
+  if (type) {
+    if (type->width != 0) {
+      value->bits.resize(type->width,
+                         value->isSigned ? value->bits.back() : '0');
+    }
+    value->isSigned = type->isSigned;
+    value->rightBound = type->rightBound;
+    value->ascending = type->ascending;
+    value->multidimensional = type->dimensions > 1;
+  }
+  return &constants_.emplace(site, std::move(*value)).first->second;
+}
+
+auto Declarations::FindConstant(const SL::FileContent* file, SL::NodeId scope,
+                                SL::NodeId use, std::string_view name)
+    -> const IntegralValue* {
+  const auto lookup = std::tuple{file, scope, use, name};
+  if (!resolvingLookups_.insert(lookup).second) {
+    return nullptr;
+  }
+  const IntegralValue* value = nullptr;
+  for (; scope; scope = LexicalScope(file, scope)) {
+    if (const auto declaration = BindingAt(file, scope, name, use)) {
+      value = ConstantValue(file, *declaration);
+      break;
+    }
+    if (const auto imported = ImportedScope(file, scope, name, use)) {
+      const auto [packageFile, packageScope] = *imported;
+      if (packageFile) {
+        value = FindConstant(packageFile, packageScope, {}, name);
+      }
+      break;
+    }
+    if (EnumMayHide(file, scope, name, use)) {
+      break;
+    }
+  }
+  resolvingLookups_.erase(lookup);
+  return value;
+}
+
+namespace {
+auto DimensionIndex(const SL::FileContent* file, SL::NodeId dimension,
+                    size_t& nested, Declarations& declarations)
+    -> std::optional<IndexContext> {
+  using enum SL::VObjectType;
+  if (nested != 0) {
+    --nested;
+    return {};
+  }
+  const auto kind = file->Type(dimension) == paVariable_dimension
+                        ? file->Child(dimension)
+                        : dimension;
+  const auto index = kind ? file->Child(kind) : SL::NodeId{};
+  if (!index) {
+    return UnknownIndex{};
+  }
+  if (const auto type = declarations.ResolveType(file, index)) {
+    return AssociativeArrayIndex{type->width};
+  }
+  if (file->Type(kind) != paUnpacked_dimension) {
+    return UnknownIndex{};
+  }
+  const auto reference = ReadIndexTypeReference(file, index);
+  if (!reference.mayNameDimension) {
+    return FixedArrayIndex{};
+  }
+
+  // A name is a fixed bound only when it resolves to a value.
+  const auto binding = reference.name.empty() || !reference.package.empty()
+                           ? SL::NodeId{}
+                           : declarations.Find(file, index, reference.name);
+  if ((binding &&
+       (file->Type(binding) == paParam_assignment ||
+        file->Type(binding) == paEnum_name_declaration) &&
+       !IsTypeDeclaration(file, binding)) ||
+      declarations.IsConstantReference(file, index, reference)) {
+    return FixedArrayIndex{};
+  }
+  return UnknownIndex{};
+}
+
+}  // namespace
+
+auto ArrayIndex(const SL::FileContent* file, const PatternTarget& target,
+                Declarations& declarations) -> IndexContext {
+  using enum SL::VObjectType;
+  auto nested = target.nested;
+  auto typeNode = target.explicitType;
+  if (!typeNode) {
+    const auto declaration = target.declaration;
+    if (!declaration) {
+      return UnknownIndex{};
+    }
+    const auto name =
+        IsPortName(file, declaration) ? declaration : file->Child(declaration);
+    for (auto dimension = name ? file->Sibling(name) : SL::NodeId{};
+         dimension && (file->Type(dimension) == paVariable_dimension ||
+                       file->Type(dimension) == paUnpacked_dimension);
+         dimension = file->Sibling(dimension)) {
+      if (auto index = DimensionIndex(file, dimension, nested, declarations)) {
+        return *index;
+      }
+    }
+    if (IsPortName(file, declaration)) {
+      typeNode = PortTypeNode(file, declaration);
+    } else {
+      const auto list = file->Parent(declaration);
+      const auto owner = list ? file->Parent(list) : SL::NodeId{};
+      typeNode = owner ? file->Child(owner) : SL::NodeId{};
+      if (owner && file->Type(owner) == paNet_declaration) {
+        // Net kind, strength and delay precede the actual element type.
+        for (auto part = file->Child(owner); part; part = file->Sibling(part)) {
+          if (file->Type(part) == paData_type_or_implicit) {
+            typeNode = part;
+            break;
+          }
+        }
+      }
+    }
+  }
+  const auto type = declarations.ResolveArrayType(file, typeNode);
+  for (const auto& dimension : type.dimensions) {
+    if (auto index = DimensionIndex(dimension.file, dimension.node, nested,
+                                    declarations)) {
+      return *index;
+    }
+  }
+  if (type.integral && nested < type.integral->dimensions) {
+    return FixedArrayIndex{};
+  }
+  return UnknownIndex{};
+}
+
+}  // namespace ln0813::detail
