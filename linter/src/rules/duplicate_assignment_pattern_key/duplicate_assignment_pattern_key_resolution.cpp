@@ -299,7 +299,8 @@ auto LexicalScope(const SL::FileContent* file, SL::NodeId child) -> SL::NodeId {
   return {};
 }
 
-constexpr std::array kScopedDeclarations{
+constexpr std::array kScopedItems{
+    SL::VObjectType::paPackage_import_item,
     SL::VObjectType::paVariable_decl_assignment,
     SL::VObjectType::paNet_decl_assignment,
     SL::VObjectType::paEnum_name_declaration,
@@ -494,7 +495,7 @@ auto Declarations::Find(const SL::FileContent* file, SL::NodeId use,
     if (const auto declaration = BindingAt(file, scope, name, use)) {
       return *declaration;
     }
-    if (ImportedScope(file, scope, use, name) ||
+    if (ImportedScope(file, scope, name, use) ||
         EnumMayHide(file, scope, name, use)) {
       return {};
     }
@@ -542,7 +543,7 @@ auto Declarations::ResolveArrayType(const SL::FileContent* file,
         return result;
       }
       const auto [packageFile, scope] = site->second;
-      const auto& bindings = InScope(packageFile, scope);
+      const auto& bindings = InScope(packageFile, scope).bindings;
       const auto binding = bindings.find(reference.name);
       if (binding == bindings.end()) {
         return result;
@@ -639,7 +640,7 @@ auto Declarations::Precedes(const SL::FileContent* file, SL::NodeId declaration,
 auto Declarations::BindingAt(const SL::FileContent* file, SL::NodeId scope,
                              std::string_view name, SL::NodeId use)
     -> std::optional<SL::NodeId> {
-  const auto& bindings = InScope(file, scope);
+  const auto& bindings = InScope(file, scope).bindings;
   const auto entry = bindings.find(name);
   if (entry == bindings.end()) {
     return {};
@@ -657,21 +658,19 @@ auto Declarations::BindingAt(const SL::FileContent* file, SL::NodeId scope,
 
 auto Declarations::EnumMayHide(const SL::FileContent* file, SL::NodeId scope,
                                std::string_view name, SL::NodeId use) -> bool {
-  return std::ranges::any_of(
-      file->sl_collect_all(scope, SL::VObjectType::paEnum_name_declaration),
-      [&](auto node) {
-        if (LexicalScope(file, node) != scope ||
-            !Precedes(file, file->Child(node), use)) {
-          return false;
-        }
-        const auto prefix = file->SymName(file->Child(node));
-        if (!name.starts_with(prefix) || name.size() == prefix.size()) {
-          return false;
-        }
-        return std::ranges::all_of(name.substr(prefix.size()), [](char digit) {
-          return digit >= '0' && digit <= '9';
-        });
-      });
+  return std::ranges::any_of(InScope(file, scope).enumNames, [&](auto node) {
+    const auto identifier = file->Child(node);
+    if (!Precedes(file, identifier, use)) {
+      return false;
+    }
+    const auto prefix = file->SymName(identifier);
+    if (!name.starts_with(prefix) || name.size() == prefix.size()) {
+      return false;
+    }
+    return std::ranges::all_of(name.substr(prefix.size()), [](char digit) {
+      return digit >= '0' && digit <= '9';
+    });
+  });
 }
 
 auto Declarations::PackageForImport(const SL::FileContent* file,
@@ -686,7 +685,7 @@ auto Declarations::WildcardMayBind(const Site& package, std::string_view name)
   if (!packageFile) {
     return true;
   }
-  return InScope(packageFile, scope).contains(name) ||
+  return InScope(packageFile, scope).bindings.contains(name) ||
          EnumMayHide(packageFile, scope, name) ||
          !packageFile
               ->sl_collect_all(scope,
@@ -699,13 +698,12 @@ auto Declarations::WildcardMayBind(const Site& package, std::string_view name)
 }
 
 auto Declarations::ImportedScope(const SL::FileContent* file, SL::NodeId scope,
-                                 SL::NodeId use, std::string_view name)
+                                 std::string_view name, SL::NodeId use)
     -> std::optional<Site> {
   std::optional<Site> explicitScope;
   std::optional<Site> wildcardScope;
-  for (const auto import :
-       file->sl_collect_all(scope, SL::VObjectType::paPackage_import_item)) {
-    if (LexicalScope(file, import) != scope || !Precedes(file, import, use)) {
+  for (const auto import : InScope(file, scope).imports) {
+    if (!Precedes(file, import, use)) {
       continue;
     }
     const auto imported = ImportedName(file, import);
@@ -734,7 +732,7 @@ auto Declarations::FindTypeDeclaration(const SL::FileContent* file,
     if (EnumMayHide(file, scope, name, use)) {
       return {};
     }
-    const auto imported = ImportedScope(file, scope, use, name);
+    const auto imported = ImportedScope(file, scope, name, use);
     if (!imported) {
       continue;
     }
@@ -742,7 +740,7 @@ auto Declarations::FindTypeDeclaration(const SL::FileContent* file,
     if (!packageFile) {
       return {};
     }
-    const auto& bindings = InScope(packageFile, packageScope);
+    const auto& bindings = InScope(packageFile, packageScope).bindings;
     const auto declaration = bindings.find(name);
     return declaration != bindings.end() && declaration->second &&
                    IsTypeDeclaration(packageFile, declaration->second)
@@ -764,7 +762,7 @@ auto Declarations::PackageIsVisible(const SL::FileContent* file, SL::NodeId use,
         (!*declaration || IsTypeDeclaration(file, *declaration))) {
       return false;
     }
-    if (ImportedScope(file, scope, use, name)) {
+    if (ImportedScope(file, scope, name, use)) {
       return false;
     }
     if (file->Type(scope) == paPackage_declaration) {
@@ -807,20 +805,30 @@ auto Declarations::ConstantLookupAt(const SL::FileContent* file, SL::NodeId use)
 }
 
 auto Declarations::InScope(const SL::FileContent* file, SL::NodeId scope)
-    -> const Bindings& {
-  auto [entry, inserted] = bindings_.try_emplace({file, scope});
+    -> const ScopeDeclarations& {
+  auto [entry, inserted] = scopes_.try_emplace({file, scope});
   if (inserted) {
+    auto& [bindings, imports, enumNames] = entry->second;
     const auto bind = [&](SL::NodeId name, SL::NodeId declaration) {
       auto [binding, unique] =
-          entry->second.try_emplace(file->SymName(name), declaration);
+          bindings.try_emplace(file->SymName(name), declaration);
       if (!unique) {
         binding->second = {};
       }
     };
-    for (const auto kind : kScopedDeclarations) {
+    for (const auto kind : kScopedItems) {
       for (const auto declaration : file->sl_collect_all(scope, kind)) {
-        const auto name = DeclarationName(file, declaration);
-        if (name && LexicalScope(file, declaration) == scope) {
+        if (LexicalScope(file, declaration) != scope) {
+          continue;
+        }
+        if (kind == SL::VObjectType::paPackage_import_item) {
+          imports.push_back(declaration);
+          continue;
+        }
+        if (kind == SL::VObjectType::paEnum_name_declaration) {
+          enumNames.push_back(declaration);
+        }
+        if (const auto name = DeclarationName(file, declaration)) {
           bind(name, declaration);
         }
       }
@@ -829,8 +837,8 @@ auto Declarations::InScope(const SL::FileContent* file, SL::NodeId scope)
       if (!name || LexicalScope(file, name) != scope) {
         return;
       }
-      const auto found = entry->second.find(file->SymName(name));
-      if (found != entry->second.end() && found->second &&
+      const auto found = bindings.find(file->SymName(name));
+      if (found != bindings.end() && found->second &&
           file->Type(file->Parent(name)) !=
               SL::VObjectType::paAnsi_port_declaration &&
           (file->Type(found->second) ==
@@ -941,7 +949,7 @@ auto Declarations::FindConstant(const SL::FileContent* file, SL::NodeId scope,
       value = ConstantValue(file, *declaration);
       break;
     }
-    if (const auto imported = ImportedScope(file, scope, use, name)) {
+    if (const auto imported = ImportedScope(file, scope, name, use)) {
       const auto [packageFile, packageScope] = *imported;
       if (packageFile) {
         value = FindConstant(packageFile, packageScope, {}, name);

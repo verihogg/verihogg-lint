@@ -68,6 +68,13 @@ class Declarations {
   using Site = std::pair<const SL::FileContent*, SL::NodeId>;
   using Bindings = std::map<std::string_view, SL::NodeId>;
 
+  // Cache nodes in the scope. Visibility still depends on the use site.
+  struct ScopeDeclarations {
+    Bindings bindings;
+    std::vector<SL::NodeId> imports;
+    std::vector<SL::NodeId> enumNames;
+  };
+
   auto Precedes(const SL::FileContent* file, SL::NodeId declaration,
                 SL::NodeId use) -> bool;
 
@@ -92,7 +99,7 @@ class Declarations {
   // nullopt means no import can bind the name. An empty Site inside an
   // engaged optional means the import blocks outer lookup but is unresolved.
   auto ImportedScope(const SL::FileContent* file, SL::NodeId scope,
-                     SL::NodeId use, std::string_view name)
+                     std::string_view name, SL::NodeId use)
       -> std::optional<Site>;
 
   auto FindTypeDeclaration(const SL::FileContent* file, SL::NodeId use,
@@ -105,7 +112,7 @@ class Declarations {
       -> ConstantLookup;
 
   auto InScope(const SL::FileContent* file, SL::NodeId scope)
-      -> const Bindings&;
+      -> const ScopeDeclarations&;
 
   auto ConstantValue(const SL::FileContent* file, SL::NodeId declaration)
       -> const IntegralValue*;
@@ -115,7 +122,7 @@ class Declarations {
       -> const IntegralValue*;
 
   std::map<const SL::FileContent*, std::map<SL::NodeId, size_t>> order_;
-  std::map<Site, Bindings> bindings_;
+  std::map<Site, ScopeDeclarations> scopes_;
   std::map<Site, IntegralValue> constants_;
   std::set<Site> resolvingConstants_;
   std::map<std::string_view, Site> packageSites_;
