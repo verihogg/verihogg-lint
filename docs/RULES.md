@@ -209,3 +209,11 @@
    
 - `ILLEGAL_CHECKER_INSTANCE`
    Instance # of checker # not allowed in procedural code of checker
+
+- `NAMED_PORT_CONNECTIONS`
+  Use named connections when an instantiated module, interface, or program
+  declares at least three ports. Empty connection lists are allowed.
+  Under `CheckOptions.NAMED_PORT_CONNECTIONS`, set
+  `checkIffNofPortsGreaterThan` to override the inclusive minimum, or set
+  `elementKind` to a comma-separated list of `module`, `interface`, and
+  `program`. All three kinds are enabled by default.

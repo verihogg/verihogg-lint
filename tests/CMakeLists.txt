@@ -210,3 +210,12 @@ target_include_directories(checker_checks_test
 
 gtest_discover_tests(cli_test)
 gtest_discover_tests(checker_checks_test)
+
+foreach(case IN ITEMS defaults threshold kinds modules disabled)
+  add_test(NAME Modules.NamedPortConnections.${case}
+    COMMAND ${CMAKE_COMMAND}
+      "-DLINTER=$<TARGET_FILE:verihogg-lint>"
+      "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/Modules"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Modules/${case}"
+      "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/check_named_port_connections.cmake")
+endforeach()
