@@ -209,3 +209,15 @@
    
 - `ILLEGAL_CHECKER_INSTANCE`
    Instance # of checker # not allowed in procedural code of checker
+   
+- `WILDCARD_INDEX_FORBIDDEN`
+   Do not use the wildcard (*) index
+   
+- `LONG_IF_ELSE_IF`
+   Do not use long if-else-if chains (more than %d branches)
+   
+- `PROCESS_NOT_SENSITIVE_TO_SIGNAL`
+   Process is not sensitive to signal '%s'
+   
+- `SINGLE_ELEMENT_CONCATENATION`
+   Do not use single element concatenations

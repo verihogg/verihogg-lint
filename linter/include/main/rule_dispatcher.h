@@ -61,6 +61,7 @@
 #include "rules/inside_operator_range.h"
 #include "rules/invalid_liblist.h"
 #include "rules/logical_negation.h"
+#include "rules/long_if_else_if.h"
 #include "rules/method_implementation_argument_type.h"
 #include "rules/method_override_argument_name.h"
 #include "rules/missing_for_loop_condition.h"
@@ -74,11 +75,13 @@
 #include "rules/nof_parameter_override.h"
 #include "rules/parameter_dynamic_array.h"
 #include "rules/parameter_override.h"
+#include "rules/process_not_sensitive_to_signal.h"
 #include "rules/prototype_return_data_type.h"
 #include "rules/repeat_in_sequence.h"
 #include "rules/scalar_assignment_pattern.h"
 #include "rules/select_in_event_control.h"
 #include "rules/select_in_weight.h"
+#include "rules/single_element_concatenation.h"
 #include "rules/system_function_arguments.h"
 #include "rules/target_unpacked_array_concatenation.h"
 #include "rules/task_implemention_scope.h"
@@ -90,6 +93,7 @@
 #include "rules/undeclared_design.h"
 #include "rules/void_cast_of_void_function.h"
 #include "rules/wildcard_equality_operator.h"
+#include "rules/wildcard_index_forbidden.h"
 #include "rules/wildcard_inequality_operator.h"
 constexpr const char* DefaultConfigFileName = ".verihogg-lint";
 
@@ -254,6 +258,22 @@ const auto allRules = std::to_array<Rule>({
      .description =
          "Instance  of checker is not allowed in procedural code of checker",
      .check = CheckIllegalCheckerInstance},
+    {.idName = "WILDCARD_INDEX_FORBIDDEN",
+     .description = "Do not use the wildcard (*) index. This can have a "
+                    "performance impact",
+     .check = CheckWildcardIndexForbidden},
+    {.idName = "LONG_IF_ELSE_IF",
+     .description =
+         "Do not use long if else if chains; use case statements instead",
+     .check = CheckLongIfElseIf},
+    {.idName = "PROCESS_NOT_SENSITIVE_TO_SIGNAL",
+     .description =
+         "Signals from the sensitivity list are not used inside the process",
+     .check = CheckProcessNotSensitiveToSignal},
+    {.idName = "SINGLE_ELEMENT_CONCATENATION",
+     .description = "Do not use single element concatenations; "
+                    "string concatenation for a single element is unnecessary",
+     .check = CheckSingleElementConcatenation},
 });
 
 constexpr size_t AllRulesSize = allRules.size();

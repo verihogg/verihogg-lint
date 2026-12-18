@@ -88,6 +88,10 @@ enum LintIdEnum : uint16_t {
   LINT_DUPLICATE_CHECKER,
   LINT_UNDECLARED_CHECKER,
   LINT_ILLEGAL_CHECKER_INSTANCE,
+  LINT_WILDCARD_INDEX_FORBIDDEN,
+  LINT_LONG_IF_ELSE_IF,
+  LINT_PROCESS_NOT_SENSITIVE_TO_SIGNAL,
+  LINT_SINGLE_ELEMENT_CONCATENATION,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -312,6 +316,15 @@ inline constexpr std::array kLintRules = {
                  .text = "Undeclared checker '%s'"},
     LintRuleInfo{.type = LINT_ILLEGAL_CHECKER_INSTANCE,
                  .text = "Illegal checker instance %s"},
+    LintRuleInfo{.type = LINT_WILDCARD_INDEX_FORBIDDEN,
+                 .text = "Do not use the wildcard (*) index"},
+    LintRuleInfo{
+        .type = LINT_LONG_IF_ELSE_IF,
+        .text = "Do not use long if-else-if chains (more than %d branches)"},
+    LintRuleInfo{.type = LINT_PROCESS_NOT_SENSITIVE_TO_SIGNAL,
+                 .text = "Process is not sensitive to signal '%s'"},
+    LintRuleInfo{.type = LINT_SINGLE_ELEMENT_CONCATENATION,
+                 .text = "Do not use single element concatenations"},
 };
 
 inline void RegisterLintRules() {
