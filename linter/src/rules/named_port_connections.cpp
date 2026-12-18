@@ -29,49 +29,67 @@ constexpr std::string_view kModule = "module";
 constexpr std::string_view kInterface = "interface";
 constexpr std::string_view kProgram = "program";
 
-struct Options {
-  std::size_t minimumPorts = 3;
+struct ElementKinds {
   bool modules = true;
   bool interfaces = true;
   bool programs = true;
 };
 
-auto ReadOptions(const YAML::Node& node) -> std::optional<Options> {
+struct Options {
+  std::size_t minimumPorts = 3;
+  ElementKinds kinds;
+};
+
+auto ReadElementKinds(std::string_view remaining)
+    -> std::optional<ElementKinds> {
+  ElementKinds result{.modules = false, .interfaces = false, .programs = false};
+  for (;;) {
+    const auto comma = remaining.find(',');
+    const auto kind = Trim(std::string{remaining.substr(0, comma)});
+    if (kind == kModule) {
+      result.modules = true;
+    } else if (kind == kInterface) {
+      result.interfaces = true;
+    } else if (kind == kProgram) {
+      result.programs = true;
+    } else {
+      return {};
+    }
+    if (comma == std::string_view::npos) {
+      return result;
+    }
+    remaining.remove_prefix(comma + 1);
+  }
+}
+
+auto ReadOptions(const YAML::Node& node) -> Options {
   Options result;
   if (!node.IsDefined() || node.IsNull()) {
     return result;
   }
   if (!node.IsMap()) {
-    return {};
+    std::cerr << "NAMED_PORT_CONNECTIONS: expected a mapping for rule options. "
+                 "Using defaults.\n";
+    return result;
   }
   if (const auto threshold = node["checkIffNofPortsGreaterThan"]) {
     constexpr int kInvalidThreshold = -1;
     const auto minimum = threshold.as<int>(kInvalidThreshold);
     if (minimum < 0) {
-      return {};
+      std::cerr
+          << "NAMED_PORT_CONNECTIONS: checkIffNofPortsGreaterThan must be "
+             "a non-negative integer. Using "
+          << result.minimumPorts << ".\n";
+    } else {
+      result.minimumPorts = static_cast<std::size_t>(minimum);
     }
-    result.minimumPorts = static_cast<std::size_t>(minimum);
   }
   if (const auto kinds = node["elementKind"]) {
-    const auto value = kinds.as<std::string>("");
-    auto remaining = std::string_view(value);
-    result.modules = result.interfaces = result.programs = false;
-    for (;;) {
-      const auto comma = remaining.find(',');
-      const auto kind = Trim(std::string{remaining.substr(0, comma)});
-      if (kind == kModule) {
-        result.modules = true;
-      } else if (kind == kInterface) {
-        result.interfaces = true;
-      } else if (kind == kProgram) {
-        result.programs = true;
-      } else {
-        return {};
-      }
-      if (comma == std::string_view::npos) {
-        break;
-      }
-      remaining.remove_prefix(comma + 1);
+    if (const auto parsed = ReadElementKinds(kinds.as<std::string>(""))) {
+      result.kinds = *parsed;
+    } else {
+      std::cerr << "NAMED_PORT_CONNECTIONS: invalid elementKind. "
+                   "Checking modules, interfaces and programs.\n";
     }
   }
   return result;
@@ -82,17 +100,17 @@ auto HasEnoughPorts(const SL::FileContent* file, SL::NodeId declaration,
   using enum SL::VObjectType;
   switch (file->Type(declaration)) {
     case paModule_declaration:
-      if (!options.modules) {
+      if (!options.kinds.modules) {
         return false;
       }
       break;
     case paInterface_declaration:
-      if (!options.interfaces) {
+      if (!options.kinds.interfaces) {
         return false;
       }
       break;
     case paProgram_declaration:
-      if (!options.programs) {
+      if (!options.kinds.programs) {
         return false;
       }
       break;
@@ -146,10 +164,6 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
                                const YAML::Node& options) {
   using enum SL::VObjectType;
   const auto settings = ReadOptions(options);
-  if (!settings) {
-    std::cerr << "Invalid CheckOptions for NAMED_PORT_CONNECTIONS\n";
-    return;
-  }
   static const SL::VObjectTypeUnorderedSet kInstantiations{
       paModule_instantiation, paInterface_instantiation,
       paProgram_instantiation, paUdp_instantiation};
@@ -168,7 +182,7 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
       const auto declaration = file->Definition(node);
       const auto location = files.find(file->GetDefinitionFile(node));
       if (!declaration || location == files.end() ||
-          !HasEnoughPorts(location->second, declaration, *settings)) {
+          !HasEnoughPorts(location->second, declaration, settings)) {
         continue;
       }
       for (const auto instance : file->sl_get_all(node, kInstances)) {

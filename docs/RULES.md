@@ -217,3 +217,5 @@
   `checkIffNofPortsGreaterThan` to override the inclusive minimum, or set
   `elementKind` to a comma-separated list of `module`, `interface`, and
   `program`. All three kinds are enabled by default.
+  An invalid value for either option produces a warning and uses the default
+  for that option.
