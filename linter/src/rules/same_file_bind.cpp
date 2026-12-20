@@ -6,12 +6,15 @@
 #include <Surelog/Design/FileContent.h>
 #include <Surelog/Design/ModuleDefinition.h>
 #include <Surelog/Library/Library.h>
+#include <Surelog/Package/Package.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "main/lint_rules.h"
 #include "utils/ast_utils.h"
@@ -28,6 +31,24 @@ using InstancesByScope =
     std::unordered_map<SL::NodeId, InstancesByName, SL::NodeIdHasher>;
 using NestedModules =
     std::unordered_multimap<SL::NodeId, SL::NodeId, SL::NodeIdHasher>;
+
+auto NestedScopeStops() -> const SL::VObjectTypeUnorderedSet& {
+  static const SL::VObjectTypeUnorderedSet kScopes{
+      paModule_declaration,      paInterface_declaration,
+      paProgram_declaration,     paClass_declaration,
+      paFunction_declaration,    paTask_declaration,
+      paChecker_declaration,     paIf_generate_construct,
+      paCase_generate_construct, paLoop_generate_construct,
+      paGenerate_begin_end_block};
+  return kScopes;
+}
+
+struct PackageCheckers {
+  std::unordered_set<std::string_view> names;
+  bool incomplete = false;
+};
+
+using CheckersByPackage = std::unordered_map<std::string_view, PackageCheckers>;
 
 struct ModuleDeclaration {
   const SL::FileContent* file = nullptr;
@@ -196,39 +217,76 @@ auto TargetModule(SL::Design* design, const SL::FileContent* file,
   return NamedTargetModule(design, file, target, nestedModules);
 }
 
-auto CanBindNestedModule(const SL::FileContent* file, SL::NodeId nested,
-                         std::string_view name, ModuleDeclaration target)
-    -> bool {
+auto CollectPackageCheckers(SL::Design* design, std::string_view name)
+    -> PackageCheckers {
+  static const SL::VObjectTypeUnorderedSet kDeclarations{
+      paChecker_declaration, paPackage_export_declaration};
+  const auto [first, last] = design->getPackageDefinitions().equal_range(name);
+  PackageCheckers result{.names = {}, .incomplete = first == last};
+  for (auto entry = first; entry != last; ++entry) {
+    const auto& files = entry->second->getFileContents();
+    const auto& roots = entry->second->getNodeIds();
+    for (std::size_t i = 0; i < roots.size(); ++i) {
+      const auto* file = files.at(i);
+      for (const auto node : file->sl_collect_all(roots.at(i), kDeclarations,
+                                                  NestedScopeStops())) {
+        if (file->Type(node) == paPackage_export_declaration) {
+          // A re-export can make a checker from another package visible.
+          result.incomplete = true;
+        } else {
+          result.names.insert(file->SymName(file->Child(node)));
+        }
+      }
+    }
+  }
+  return result;
+}
+
+auto ImportMayProvideChecker(SL::Design* design, const SL::FileContent* file,
+                             SL::NodeId import, std::string_view name,
+                             CheckersByPackage& checkersByPackage) -> bool {
+  const auto package = file->Child(import);
+  if (!package || file->Type(package) != slStringConst) {
+    return true;
+  }
+  const auto member = file->Sibling(package);
+  if (member && file->Type(member) == slStringConst) {
+    const auto imported = file->SymName(member);
+    if (imported != "*" && imported != name) {
+      return false;
+    }
+  }
+  const auto packageName = file->SymName(package);
+  const auto [entry, inserted] = checkersByPackage.try_emplace(packageName);
+  if (inserted) {
+    entry->second = CollectPackageCheckers(design, packageName);
+  }
+  return entry->second.incomplete || entry->second.names.contains(name);
+}
+
+auto CanBindNestedModule(SL::Design* design, const SL::FileContent* file,
+                         SL::NodeId nested, std::string_view name,
+                         ModuleDeclaration target,
+                         CheckersByPackage& checkersByPackage) -> bool {
   if (target.file != file) {
     return false;
   }
   static const SL::VObjectTypeUnorderedSet kDeclarations{paChecker_declaration,
                                                          paPackage_import_item};
-  static const SL::VObjectTypeUnorderedSet kNestedScopes{
-      paModule_declaration,      paInterface_declaration,
-      paProgram_declaration,     paClass_declaration,
-      paFunction_declaration,    paTask_declaration,
-      paIf_generate_construct,   paCase_generate_construct,
-      paLoop_generate_construct, paGenerate_begin_end_block};
   const auto owner = FindEnclosingModule(file, nested);
   bool visible = false;
   for (auto scope = target.node; scope;
        scope = FindEnclosingModule(file, scope)) {
     // Surelog can parse a checker instance as a module instantiation.
     for (const auto declaration :
-         file->sl_collect_all(scope, kDeclarations, kNestedScopes)) {
-      const auto identifier = file->Child(declaration);
+         file->sl_collect_all(scope, kDeclarations, NestedScopeStops())) {
       if (file->Type(declaration) == paChecker_declaration) {
-        if (file->SymName(identifier) == name) {
+        if (file->SymName(file->Child(declaration)) == name) {
           return false;
         }
-      } else {
-        const auto member = file->Sibling(identifier);
-        // An explicit or wildcard import may supply a checker for this name.
-        if (!member || file->Type(member) != slStringConst ||
-            file->SymName(member) == "*" || file->SymName(member) == name) {
-          return false;
-        }
+      } else if (ImportMayProvideChecker(design, file, declaration, name,
+                                         checkersByPackage)) {
+        return false;
       }
     }
     visible = visible || scope == owner;
@@ -239,6 +297,7 @@ auto CanBindNestedModule(const SL::FileContent* file, SL::NodeId nested,
 
 void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
                        SL::SymbolTable* symbols) {
+  CheckersByPackage checkersByPackage;
   DesignUtils::ForEachFileContent(design, [&](const SL::FileContent* file) {
     if (file->isLibraryCellFile()) {
       return;
@@ -283,8 +342,9 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
         // instance.
         sameFile = source == target.SourceFile() ||
                    (nested && *nested && source == file->getFileId(*nested) &&
-                    CanBindNestedModule(file, *nested, file->SymName(boundType),
-                                        target));
+                    CanBindNestedModule(design, file, *nested,
+                                        file->SymName(boundType), target,
+                                        checkersByPackage));
       }
       if (sameFile) {
         ReportError(file, directive, "", verihogg_lint::LINT_SAME_FILE_BIND,

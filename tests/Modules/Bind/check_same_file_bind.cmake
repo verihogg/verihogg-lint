@@ -16,19 +16,20 @@ elseif(CASE STREQUAL "nested_instance")
   set(expected 6:5)
   set(expected_exit 2)
 elseif(CASE STREQUAL "bound_nested_shadowing")
-  set(include_path "+incdir+${FIXTURES}")
   set(expected 5:3)
   set(expected_exit 2)
 elseif(CASE STREQUAL "bound_nested_out_of_scope")
-  set(include_path "+incdir+${FIXTURES}")
   set(expected_exit 0)
+elseif(CASE STREQUAL "bound_nested_imports")
+  set(expected 20:3 21:3)
+  set(expected_exit 2)
 else()
   message(FATAL_ERROR "Unknown bind test case ${CASE}")
 endif()
 
 execute_process(
   COMMAND "${LINTER}" "--config-file=${config}" -nobuiltin
-    ${include_path} ${design} "${FIXTURES}/${CASE}.sv"
+    "+incdir+${FIXTURES}" ${design} "${FIXTURES}/${CASE}.sv"
   WORKING_DIRECTORY "${WORK_DIR}"
   RESULT_VARIABLE status
   OUTPUT_VARIABLE out
