@@ -259,7 +259,8 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
       const auto options = ruleOptions.IsDefined() && ruleOptions.IsMap()
                                ? ruleOptions[rule.idName]
                                : YAML::Node{};
-      rule.checkConfigured(design, errors, symbols, sourceFiles, options);
+      rule.checkConfigured(design, errors, symbols, sourceFiles, options,
+                           uvmDir);
     } else if (rule.check) {
       rule.check(design, errors, symbols);
     }

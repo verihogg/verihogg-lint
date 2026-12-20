@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -213,7 +214,9 @@ auto HasReplaceablePositionalConnections(
 void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
                                SL::SymbolTable* symbols,
                                std::span<const SL::FileContent* const> sources,
-                               const YAML::Node& options) {
+                               const YAML::Node& options,
+                               const std::optional<std::filesystem::path>&
+                               /*uvmDir*/) {
   using enum SL::VObjectType;
   const auto settings = ReadOptions(options);
   static const SL::VObjectTypeUnorderedSet kInstantiations{

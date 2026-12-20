@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+#include <optional>
 #include <span>
 
 namespace SURELOG {
@@ -17,4 +19,5 @@ void CheckModuleDeclarationStyle(
     SURELOG::Design* design, SURELOG::ErrorContainer* errors,
     SURELOG::SymbolTable* symbols,
     std::span<const SURELOG::FileContent* const> sources,
-    const YAML::Node& options);
+    const YAML::Node& options,
+    const std::optional<std::filesystem::path>& uvmDir);

@@ -1,11 +1,13 @@
 #include "rules/module_declaration_style.h"
 
+#include <Surelog/Common/FileSystem.h>
 #include <Surelog/Common/NodeId.h>
 #include <Surelog/Design/FileContent.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
 #include <yaml-cpp/yaml.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <span>
@@ -14,6 +16,7 @@
 
 #include "main/lint_rules.h"
 #include "utils/location_utils.h"
+#include "utils/uvm_path.h"
 
 namespace SL = SURELOG;
 
@@ -84,7 +87,8 @@ struct ModuleLocation {
 void CheckModuleDeclarationStyle(
     SL::Design* /*design*/, SL::ErrorContainer* errors,
     SL::SymbolTable* symbols, std::span<const SL::FileContent* const> sources,
-    const YAML::Node& options) {
+    const YAML::Node& options,
+    const std::optional<std::filesystem::path>& uvmDir) {
   using enum SL::VObjectType;
   auto expected = ReadStyle(options);
   std::vector<ModuleLocation> ansi;
@@ -99,10 +103,20 @@ void CheckModuleDeclarationStyle(
       }
       const auto style = ReadModuleStyle(file, header);
       const auto name = file->sl_get(header, slStringConst);
-      if (style && name) {
-        auto& modules = *style == Style::Ansi ? ansi : nonAnsi;
-        modules.push_back({file, name});
+      if (!style || !name) {
+        continue;
       }
+      if (uvmDir) {
+        const auto source = file->getFileId(name);
+        // The dispatcher already filters the top-level source file.
+        if (source != file->getFileId() &&
+            uvm::IsUvmFile(SL::FileSystem::getInstance()->toPath(source),
+                           *uvmDir)) {
+          continue;
+        }
+      }
+      auto& modules = *style == Style::Ansi ? ansi : nonAnsi;
+      modules.push_back({file, name});
     }
   }
   if (!expected) {

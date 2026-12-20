@@ -121,10 +121,10 @@ struct GlobalRule {
   std::function<void(SURELOG::Design*, SURELOG::ErrorContainer*,
                      SURELOG::SymbolTable*)>
       check{};
-  void (*checkConfigured)(SURELOG::Design*, SURELOG::ErrorContainer*,
-                          SURELOG::SymbolTable*,
-                          std::span<const SURELOG::FileContent* const>,
-                          const YAML::Node&) = nullptr;
+  void (*checkConfigured)(
+      SURELOG::Design*, SURELOG::ErrorContainer*, SURELOG::SymbolTable*,
+      std::span<const SURELOG::FileContent* const>, const YAML::Node&,
+      const std::optional<std::filesystem::path>&) = nullptr;
 };
 
 struct FixableGlobalRule {
