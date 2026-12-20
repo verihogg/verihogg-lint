@@ -232,7 +232,7 @@ foreach(case IN ITEMS same_file separate_files nested_type nested_instance
       "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/Bind/check_same_file_bind.cmake")
 endforeach()
 
-foreach(case IN ITEMS majority configured)
+foreach(case IN ITEMS majority configured uvm_include project_include)
   add_test(NAME Modules.DeclarationStyle.${case}
     COMMAND ${CMAKE_COMMAND}
       "-DLINTER=$<TARGET_FILE:verihogg-lint>"
