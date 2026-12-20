@@ -10,6 +10,7 @@
 
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 #include "main/lint_rules.h"
 #include "utils/design_utils.h"
@@ -19,6 +20,10 @@ namespace SL = SURELOG;
 
 namespace {
 using enum SL::VObjectType;
+
+using InstancesByName = std::unordered_map<std::string_view, SL::NodeId>;
+using InstancesByScope =
+    std::unordered_map<SL::NodeId, InstancesByName, SL::NodeIdHasher>;
 
 auto InstantiatedModuleFile(SL::Design* design, const SL::FileContent* file,
                             SL::NodeId instantiation) -> SL::PathId {
@@ -68,8 +73,35 @@ auto NamedTargetModuleFile(SL::Design* design, const SL::FileContent* file,
       definition->getNodeIds().front());
 }
 
+auto IndexScopeInstances(const SL::FileContent* file, SL::NodeId scope,
+                         const SL::VObjectTypeUnorderedSet& stops)
+    -> InstancesByName {
+  static const SL::VObjectTypeUnorderedSet kInstantiations{
+      paModule_instantiation, paInterface_instantiation, paUdp_instantiation};
+  static const SL::VObjectTypeUnorderedSet kInstances{paHierarchical_instance,
+                                                      paUdp_instance};
+  InstancesByName instances;
+  for (const auto instantiation :
+       file->sl_collect_all(scope, kInstantiations, stops)) {
+    for (const auto instance : file->sl_get_all(instantiation, kInstances)) {
+      const auto name = file->sl_get(instance, paName_of_instance);
+      if (!name) {
+        continue;
+      }
+      const auto [entry, inserted] = instances.try_emplace(
+          file->SymName(file->Child(name)), instantiation);
+      if (!inserted) {
+        // Keep ambiguous names present so lookup stops in this scope.
+        entry->second = {};
+      }
+    }
+  }
+  return instances;
+}
+
 auto TargetModuleFile(SL::Design* design, const SL::FileContent* file,
-                      SL::NodeId directive) -> SL::PathId {
+                      SL::NodeId directive, InstancesByScope& instancesByScope)
+    -> SL::PathId {
   const auto target = file->Child(directive);
   if (!target || file->Type(target) != slStringConst) {
     return {};
@@ -84,10 +116,6 @@ auto TargetModuleFile(SL::Design* design, const SL::FileContent* file,
   static const SL::VObjectTypeUnorderedSet kScopes{paModule_declaration,
                                                    paInterface_declaration,
                                                    paGenerate_begin_end_block};
-  static const SL::VObjectTypeUnorderedSet kInstantiations{
-      paModule_instantiation, paInterface_instantiation, paUdp_instantiation};
-  static const SL::VObjectTypeUnorderedSet kInstances{paHierarchical_instance,
-                                                      paUdp_instance};
   static const auto kStops = [] {
     auto stops = kScopes;
     stops.insert({paBind_directive, paIf_generate_construct,
@@ -98,21 +126,14 @@ auto TargetModuleFile(SL::Design* design, const SL::FileContent* file,
   // sl_parent also considers its starting node, so advance past each scope.
   for (auto scope = file->sl_parent(directive, kScopes, scopeType); scope;
        scope = file->sl_parent(file->Parent(scope), kScopes, scopeType)) {
-    SL::NodeId matchingInstantiation;
-    for (const auto instantiation :
-         file->sl_collect_all(scope, kInstantiations, kStops)) {
-      for (const auto instance : file->sl_get_all(instantiation, kInstances)) {
-        const auto instanceName = file->sl_get(instance, paName_of_instance);
-        if (instanceName && file->SymName(file->Child(instanceName)) == name) {
-          if (matchingInstantiation) {
-            return {};
-          }
-          matchingInstantiation = instantiation;
-        }
-      }
+    const auto [entry, inserted] = instancesByScope.try_emplace(scope);
+    auto& instances = entry->second;
+    if (inserted) {
+      instances = IndexScopeInstances(file, scope, kStops);
     }
-    if (matchingInstantiation) {
-      return InstantiatedModuleFile(design, file, matchingInstantiation);
+    if (const auto match = instances.find(name); match != instances.end()) {
+      return match->second ? InstantiatedModuleFile(design, file, match->second)
+                           : SL::PathId{};
     }
   }
   return NamedTargetModuleFile(design, file, name);
@@ -125,6 +146,7 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
     if (file->isLibraryCellFile()) {
       return;
     }
+    InstancesByScope instancesByScope;
     for (const auto directive :
          file->sl_collect_all(file->getRootNode(), paBind_directive)) {
       const auto bound = file->sl_get(directive, paBind_instantiation);
@@ -135,7 +157,8 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
       const auto source = file->getFileId(directive);
       if (source &&
           (source == InstantiatedModuleFile(design, file, instantiation) ||
-           source == TargetModuleFile(design, file, directive))) {
+           source ==
+               TargetModuleFile(design, file, directive, instancesByScope))) {
         ReportError(file, directive, "", verihogg_lint::LINT_SAME_FILE_BIND,
                     errors, symbols);
       }
