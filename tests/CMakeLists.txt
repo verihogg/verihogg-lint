@@ -231,3 +231,12 @@ foreach(case IN ITEMS same_file separate_files nested_type nested_instance
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Modules/Bind/${case}"
       "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/Bind/check_same_file_bind.cmake")
 endforeach()
+
+foreach(case IN ITEMS majority configured)
+  add_test(NAME Modules.DeclarationStyle.${case}
+    COMMAND ${CMAKE_COMMAND}
+      "-DLINTER=$<TARGET_FILE:verihogg-lint>"
+      "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/Modules/DeclarationStyle"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Modules/DeclarationStyle/${case}"
+      "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/DeclarationStyle/check_module_declaration_style.cmake")
+endforeach()
