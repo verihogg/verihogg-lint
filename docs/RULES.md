@@ -219,3 +219,6 @@
   `program`. All three kinds are enabled by default.
   An invalid value for either option produces a warning and uses the default
   for that option.
+  The rule counts ports using Surelog's binding before elaboration. When a
+  SystemVerilog `config` selects a different declaration with a different
+  port count, the rule may miss a violation or report one incorrectly.
