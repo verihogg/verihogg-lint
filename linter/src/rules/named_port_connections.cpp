@@ -18,9 +18,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "main/lint_rules.h"
+#include "utils/ast_utils.h"
 #include "utils/location_utils.h"
 #include "utils/string_utils.h"
 
@@ -101,6 +104,72 @@ struct Ports {
   std::size_t count = 0;
   std::vector<std::size_t> unnamedPositions;
 };
+
+using NestedModules =
+    std::unordered_map<SL::NodeId,
+                       std::unordered_map<std::string_view, SL::NodeId>,
+                       SL::NodeIdHasher>;
+
+auto CollectCheckerNames(SL::Design* design)
+    -> std::unordered_set<std::string_view> {
+  std::unordered_set<std::string_view> names;
+  for (const auto& [id, file] : design->getAllFileContents()) {
+    if (file != nullptr) {
+      for (const auto checker : file->sl_collect_all(
+               file->getRootNode(), SL::VObjectType::paChecker_declaration)) {
+        names.insert(file->SymName(file->Child(checker)));
+      }
+    }
+  }
+  return names;
+}
+
+auto IndexNestedModules(const SL::FileContent* file,
+                        std::span<const SL::NodeId> nodes) -> NestedModules {
+  using enum SL::VObjectType;
+  NestedModules modules;
+  for (const auto node : nodes) {
+    if (file->Type(node) != paModule_declaration) {
+      continue;
+    }
+    const auto owner = FindEnclosingModule(file, node);
+    // Extern prototypes have no endmodule and can accompany a definition.
+    if (!owner || !file->sl_get(node, paENDMODULE)) {
+      continue;
+    }
+    const auto name = file->sl_get(file->Child(node), slStringConst);
+    if (name) {
+      const auto [entry, inserted] =
+          modules[owner].try_emplace(file->SymName(name), node);
+      if (!inserted) {
+        entry->second = {};  // Keep the ambiguous name in this scope.
+      }
+    }
+  }
+  return modules;
+}
+
+// An empty optional allows the compiled lookup. An invalid node means the
+// name is ambiguous in its nearest scope.
+auto FindNestedModule(const SL::FileContent* file, SL::NodeId reference,
+                      const NestedModules& modules)
+    -> std::optional<SL::NodeId> {
+  if (modules.empty() || !reference ||
+      file->Type(reference) != SL::VObjectType::slStringConst) {
+    return std::nullopt;
+  }
+  const auto name = file->SymName(reference);
+  for (auto scope = FindEnclosingModule(file, reference); scope;
+       scope = FindEnclosingModule(file, scope)) {
+    if (const auto owner = modules.find(scope); owner != modules.end()) {
+      if (const auto match = owner->second.find(name);
+          match != owner->second.end()) {
+        return match->second;
+      }
+    }
+  }
+  return std::nullopt;
+}
 
 auto HasExternalPortName(const SL::FileContent* file, SL::NodeId port) -> bool {
   using enum SL::VObjectType;
@@ -219,8 +288,8 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
                                /*uvmDir*/) {
   using enum SL::VObjectType;
   const auto settings = ReadOptions(options);
-  static const SL::VObjectTypeUnorderedSet kInstantiations{
-      paModule_instantiation, paInterface_instantiation,
+  static const SL::VObjectTypeUnorderedSet kDeclarationsAndInstances{
+      paModule_declaration, paModule_instantiation, paInterface_instantiation,
       paProgram_instantiation, paUdp_instantiation};
   static const SL::VObjectTypeUnorderedSet kInstances{paHierarchical_instance,
                                                       paUdp_instance};
@@ -231,16 +300,44 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
       files.try_emplace(id, file);
     }
   }
+  std::optional<std::unordered_set<std::string_view>> checkerNames;
   for (const auto* file : sources) {
-    for (const auto node :
-         file->sl_collect_all(file->getRootNode(), kInstantiations)) {
-      const auto declaration = file->Definition(node);
-      const auto location = files.find(file->GetDefinitionFile(node));
-      if (!declaration || location == files.end()) {
+    const auto nodes =
+        file->sl_collect_all(file->getRootNode(), kDeclarationsAndInstances);
+    const auto nestedModules = IndexNestedModules(file, nodes);
+    for (const auto node : nodes) {
+      if (file->Type(node) == paModule_declaration) {
+        continue;
+      }
+      // Surelog can link a nested module reference to a same-named global one.
+      const auto reference = file->Child(node);
+      auto nested = file->Type(file->Parent(node)) == paBind_instantiation
+                        ? std::nullopt
+                        : FindNestedModule(file, reference, nestedModules);
+      if (nested && *nested) {
+        if (!checkerNames) {
+          checkerNames = CollectCheckerNames(design);
+        }
+        // A checker can use the same instantiation syntax as a module.
+        if (checkerNames->contains(file->SymName(reference))) {
+          nested = std::nullopt;
+        }
+      }
+      auto declaration = nested.value_or(SL::NodeId{});
+      const auto* declarationFile = file;
+      if (!nested) {
+        declaration = file->Definition(node);
+        const auto location = files.find(file->GetDefinitionFile(node));
+        if (location == files.end()) {
+          continue;
+        }
+        declarationFile = location->second;
+      }
+      if (!declaration) {
         continue;
       }
       const auto ports =
-          ReadPorts(location->second, declaration, settings.kinds);
+          ReadPorts(declarationFile, declaration, settings.kinds);
       if (!ports || ports->count < settings.minimumPorts) {
         continue;
       }
