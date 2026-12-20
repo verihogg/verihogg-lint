@@ -198,7 +198,7 @@ auto HasReplaceablePositionalConnections(
   std::size_t position = 0;
   for (const auto connection :
        file->sl_get_all(ports, paOrdered_port_connection)) {
-    if (file->Child(connection)) {
+    if (file->sl_get(connection, paExpression)) {
       if (std::ranges::binary_search(unnamedPositions, position)) {
         return false;
       }
