@@ -221,7 +221,8 @@ foreach(case IN ITEMS defaults threshold kinds modules disabled invalid_threshol
       "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/check_named_port_connections.cmake")
 endforeach()
 
-foreach(case IN ITEMS same_file separate_files nested_type nested_instance)
+foreach(case IN ITEMS same_file separate_files nested_type nested_instance
+                      bound_nested_shadowing bound_nested_out_of_scope)
   add_test(NAME Modules.SameFileBind.${case}
     COMMAND ${CMAKE_COMMAND}
       "-DLINTER=$<TARGET_FILE:verihogg-lint>"
