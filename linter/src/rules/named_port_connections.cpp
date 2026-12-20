@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "main/lint_rules.h"
 #include "utils/location_utils.h"
@@ -95,27 +96,52 @@ auto ReadOptions(const YAML::Node& node) -> Options {
   return result;
 }
 
-auto HasEnoughPorts(const SL::FileContent* file, SL::NodeId declaration,
-                    const Options& options) -> bool {
+struct Ports {
+  std::size_t count = 0;
+  std::vector<std::size_t> unnamedPositions;
+};
+
+auto HasExternalPortName(const SL::FileContent* file, SL::NodeId port) -> bool {
+  using enum SL::VObjectType;
+  const auto expression = file->Child(port);
+  if (!expression) {
+    return false;
+  }
+  if (file->Type(expression) == slStringConst) {
+    return true;  // Explicit .port(expression) name.
+  }
+  const auto reference = file->sl_get(expression, paPort_reference);
+  const auto identifier = reference ? file->Child(reference) : SL::NodeId{};
+  // A bare identifier spans the whole expression. Surelog uses the same
+  // wrapper nodes for a select or a one-element concatenation.
+  return identifier && file->Type(identifier) == slStringConst &&
+         file->Line(expression) == file->Line(identifier) &&
+         file->Column(expression) == file->Column(identifier) &&
+         file->EndLine(expression) == file->EndLine(identifier) &&
+         file->EndColumn(expression) == file->EndColumn(identifier);
+}
+
+auto ReadPorts(const SL::FileContent* file, SL::NodeId declaration,
+               const ElementKinds& kinds) -> std::optional<Ports> {
   using enum SL::VObjectType;
   switch (file->Type(declaration)) {
     case paModule_declaration:
-      if (!options.kinds.modules) {
-        return false;
+      if (!kinds.modules) {
+        return {};
       }
       break;
     case paInterface_declaration:
-      if (!options.kinds.interfaces) {
-        return false;
+      if (!kinds.interfaces) {
+        return {};
       }
       break;
     case paProgram_declaration:
-      if (!options.kinds.programs) {
-        return false;
+      if (!kinds.programs) {
+        return {};
       }
       break;
     default:
-      return false;
+      return {};
   }
   static const SL::VObjectTypeUnorderedSet kHeaders{
       paModule_ansi_header,    paModule_nonansi_header,
@@ -123,38 +149,64 @@ auto HasEnoughPorts(const SL::FileContent* file, SL::NodeId declaration,
       paProgram_ansi_header,   paProgram_nonansi_header};
   const auto headers = file->sl_get_all(declaration, kHeaders);
   if (headers.empty()) {
-    return false;
+    return {};
   }
   const auto header = headers.front();
   if (const auto ports = file->sl_get(header, paList_of_port_declarations)) {
-    return file->sl_get_all(ports, paAnsi_port_declaration).size() >=
-           options.minimumPorts;
+    return Ports{
+        .count = file->sl_get_all(ports, paAnsi_port_declaration).size(),
+        .unnamedPositions = {}};
   }
   if (const auto ports = file->sl_get(header, paList_of_ports)) {
-    // An empty () can carry one childless Port node.
-    const auto declarations = file->sl_get_all(ports, paPort);
-    return std::ranges::count_if(declarations, [file](SL::NodeId port) {
-             return static_cast<bool>(file->Child(port));
-           }) >= static_cast<std::ptrdiff_t>(options.minimumPorts);
+    Ports result;
+    std::size_t position = 0;
+    for (const auto port : file->sl_get_all(ports, paPort)) {
+      // Retain empty slots in the order without counting them as ports.
+      if (file->Child(port)) {
+        ++result.count;
+      }
+      if (!HasExternalPortName(file, port)) {
+        result.unnamedPositions.push_back(position);
+      }
+      ++position;
+    }
+    return result;
   }
-  return false;
+  return {};
 }
 
-auto HasPositionalConnection(const SL::FileContent* file, SL::NodeId instance)
-    -> bool {
+auto HasReplaceablePositionalConnections(
+    const SL::FileContent* file, SL::NodeId instance,
+    const std::vector<std::size_t>& unnamedPositions) -> bool {
   using enum SL::VObjectType;
   if (file->Type(instance) == paUdp_instance) {
     // Surelog can parse a positional interface/program instance as a UDP.
     // Its ordered terminals are direct children rather than a port list.
-    return file->sl_get(instance, paNet_lvalue) ||
-           file->sl_get(instance, paExpression);
+    // This syntax has no empty terminals, so a connected unnamed port must
+    // fall within the number of terminals supplied.
+    static const SL::VObjectTypeUnorderedSet kTerminals{paNet_lvalue,
+                                                        paExpression};
+    const auto count = file->sl_get_all(instance, kTerminals).size();
+    return count != 0 &&
+           (unnamedPositions.empty() || unnamedPositions.front() >= count);
   }
   const auto ports = file->sl_get(instance, paList_of_port_connections);
-  return ports && std::ranges::any_of(
-                      file->sl_get_all(ports, paOrdered_port_connection),
-                      [file](SL::NodeId connection) {
-                        return static_cast<bool>(file->Child(connection));
-                      });
+  if (!ports) {
+    return false;
+  }
+  bool hasPositionalConnection = false;
+  std::size_t position = 0;
+  for (const auto connection :
+       file->sl_get_all(ports, paOrdered_port_connection)) {
+    if (file->Child(connection)) {
+      if (std::ranges::binary_search(unnamedPositions, position)) {
+        return false;
+      }
+      hasPositionalConnection = true;
+    }
+    ++position;
+  }
+  return hasPositionalConnection;
 }
 }  // namespace
 
@@ -181,14 +233,19 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
          file->sl_collect_all(file->getRootNode(), kInstantiations)) {
       const auto declaration = file->Definition(node);
       const auto location = files.find(file->GetDefinitionFile(node));
-      if (!declaration || location == files.end() ||
-          !HasEnoughPorts(location->second, declaration, settings)) {
+      if (!declaration || location == files.end()) {
+        continue;
+      }
+      const auto ports =
+          ReadPorts(location->second, declaration, settings.kinds);
+      if (!ports || ports->count < settings.minimumPorts) {
         continue;
       }
       for (const auto instance : file->sl_get_all(node, kInstances)) {
         const auto name =
             file->Child(file->sl_get(instance, paName_of_instance));
-        if (name && HasPositionalConnection(file, instance)) {
+        if (name && HasReplaceablePositionalConnections(
+                        file, instance, ports->unnamedPositions)) {
           ReportError(file, name, file->SymName(name),
                       verihogg_lint::LINT_NAMED_PORT_CONNECTIONS, errors,
                       symbols);
