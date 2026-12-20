@@ -8,11 +8,13 @@
 #include <Surelog/Library/Library.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 
 #include "main/lint_rules.h"
+#include "utils/ast_utils.h"
 #include "utils/design_utils.h"
 #include "utils/location_utils.h"
 
@@ -24,6 +26,34 @@ using enum SL::VObjectType;
 using InstancesByName = std::unordered_map<std::string_view, SL::NodeId>;
 using InstancesByScope =
     std::unordered_map<SL::NodeId, InstancesByName, SL::NodeIdHasher>;
+using NestedModules =
+    std::unordered_multimap<SL::NodeId, SL::NodeId, SL::NodeIdHasher>;
+
+auto NestedModuleFile(const SL::FileContent* file, SL::NodeId reference,
+                      const NestedModules& modules)
+    -> std::optional<SL::PathId> {
+  const auto name = file->SymName(reference);
+  for (auto scope = FindEnclosingModule(file, reference); scope;
+       scope = FindEnclosingModule(file, scope)) {
+    std::optional<SL::PathId> match;
+    const auto [first, last] = modules.equal_range(scope);
+    for (auto entry = first; entry != last; ++entry) {
+      const auto declaration = entry->second;
+      const auto identifier =
+          file->sl_get(file->Child(declaration), slStringConst);
+      if (identifier && file->SymName(identifier) == name) {
+        if (match) {
+          return SL::PathId{};  // Ambiguous in this scope.
+        }
+        match = file->getFileId(declaration);
+      }
+    }
+    if (match) {
+      return match;
+    }
+  }
+  return std::nullopt;
+}
 
 auto InstantiatedModuleFile(SL::Design* design, const SL::FileContent* file,
                             SL::NodeId instantiation) -> SL::PathId {
@@ -45,7 +75,12 @@ auto InstantiatedModuleFile(SL::Design* design, const SL::FileContent* file,
 }
 
 auto NamedTargetModuleFile(SL::Design* design, const SL::FileContent* file,
-                           std::string_view target) -> SL::PathId {
+                           SL::NodeId reference,
+                           const NestedModules& nestedModules) -> SL::PathId {
+  if (const auto nested = NestedModuleFile(file, reference, nestedModules)) {
+    return *nested;
+  }
+  const auto target = file->SymName(reference);
   const auto* library = file->getLibrary();
   const auto* definition =
       library == nullptr
@@ -100,8 +135,8 @@ auto IndexScopeInstances(const SL::FileContent* file, SL::NodeId scope,
 }
 
 auto TargetModuleFile(SL::Design* design, const SL::FileContent* file,
-                      SL::NodeId directive, InstancesByScope& instancesByScope)
-    -> SL::PathId {
+                      SL::NodeId directive, InstancesByScope& instancesByScope,
+                      const NestedModules& nestedModules) -> SL::PathId {
   const auto target = file->Child(directive);
   if (!target || file->Type(target) != slStringConst) {
     return {};
@@ -109,7 +144,7 @@ auto TargetModuleFile(SL::Design* design, const SL::FileContent* file,
   const auto name = file->SymName(target);
   if (file->Type(file->Sibling(target)) != paBind_instantiation) {
     // The form with a colon explicitly names a type before the instance list.
-    return NamedTargetModuleFile(design, file, name);
+    return NamedTargetModuleFile(design, file, target, nestedModules);
   }
 
   // An unqualified instance in scope takes precedence over a module type.
@@ -132,11 +167,22 @@ auto TargetModuleFile(SL::Design* design, const SL::FileContent* file,
       instances = IndexScopeInstances(file, scope, kStops);
     }
     if (const auto match = instances.find(name); match != instances.end()) {
-      return match->second ? InstantiatedModuleFile(design, file, match->second)
-                           : SL::PathId{};
+      const auto instantiation = match->second;
+      if (!instantiation) {
+        return {};
+      }
+      // Without elaboration, Surelog can miss a nested module or link to a
+      // top-level module with the same name.
+      const auto type = file->Child(instantiation);
+      if (type && file->Type(type) == slStringConst) {
+        if (const auto nested = NestedModuleFile(file, type, nestedModules)) {
+          return *nested;
+        }
+      }
+      return InstantiatedModuleFile(design, file, instantiation);
     }
   }
-  return NamedTargetModuleFile(design, file, name);
+  return NamedTargetModuleFile(design, file, target, nestedModules);
 }
 }  // namespace
 
@@ -146,9 +192,22 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
     if (file->isLibraryCellFile()) {
       return;
     }
+    static const SL::VObjectTypeUnorderedSet kNodes{paBind_directive,
+                                                    paModule_declaration};
+    const auto nodes = file->sl_collect_all(file->getRootNode(), kNodes);
+    NestedModules nestedModules;
+    for (const auto node : nodes) {
+      if (file->Type(node) == paModule_declaration) {
+        if (const auto owner = FindEnclosingModule(file, node)) {
+          nestedModules.emplace(owner, node);
+        }
+      }
+    }
     InstancesByScope instancesByScope;
-    for (const auto directive :
-         file->sl_collect_all(file->getRootNode(), paBind_directive)) {
+    for (const auto directive : nodes) {
+      if (file->Type(directive) != paBind_directive) {
+        continue;
+      }
       const auto bound = file->sl_get(directive, paBind_instantiation);
       const auto instantiation = bound ? file->Child(bound) : SL::NodeId{};
       if (!instantiation) {
@@ -157,8 +216,8 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
       const auto source = file->getFileId(directive);
       if (source &&
           (source == InstantiatedModuleFile(design, file, instantiation) ||
-           source ==
-               TargetModuleFile(design, file, directive, instancesByScope))) {
+           source == TargetModuleFile(design, file, directive, instancesByScope,
+                                      nestedModules))) {
         ReportError(file, directive, "", verihogg_lint::LINT_SAME_FILE_BIND,
                     errors, symbols);
       }
