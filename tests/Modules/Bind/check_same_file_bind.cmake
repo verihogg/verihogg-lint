@@ -1,0 +1,36 @@
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(config "${WORK_DIR}/checks.yaml")
+file(WRITE "${config}" "Checks:\n  - SAME_FILE_BIND\n")
+
+set(design "${FIXTURES}/design.sv")
+if(CASE STREQUAL "same_file")
+  set(expected 7:1 8:1 9:1 13:3 14:3 17:5)
+  set(expected_exit 2)
+elseif(CASE STREQUAL "separate_files")
+  set(expected_exit 0)
+  set(design -v "${design}")
+else()
+  message(FATAL_ERROR "Unknown bind test case ${CASE}")
+endif()
+
+execute_process(
+  COMMAND "${LINTER}" "--config-file=${config}" -nobuiltin
+    ${design} "${FIXTURES}/${CASE}.sv"
+  WORKING_DIRECTORY "${WORK_DIR}"
+  RESULT_VARIABLE status
+  OUTPUT_VARIABLE out
+  ERROR_VARIABLE err
+  TIMEOUT 30
+)
+set(output "${out}\n${err}")
+string(REGEX MATCHALL "[[]ERR:LN0815[]][^\n]*" diagnostics "${output}")
+list(LENGTH diagnostics count)
+list(LENGTH expected expected_count)
+if(NOT count EQUAL expected_count OR NOT status EQUAL expected_exit)
+  message(FATAL_ERROR "Expected ${expected_count} LN0815 reports and exit ${expected_exit}:\n${output}")
+endif()
+foreach(position IN LISTS expected)
+  if(NOT diagnostics MATCHES "${CASE}[.]sv:${position}: Place the bind directive")
+    message(FATAL_ERROR "Missing bind diagnostic at ${position}:\n${output}")
+  endif()
+endforeach()

@@ -78,6 +78,7 @@
 #include "rules/parameter_override.h"
 #include "rules/prototype_return_data_type.h"
 #include "rules/repeat_in_sequence.h"
+#include "rules/same_file_bind.h"
 #include "rules/scalar_assignment_pattern.h"
 #include "rules/select_in_event_control.h"
 #include "rules/select_in_weight.h"
@@ -303,6 +304,9 @@ const auto globalRules = std::to_array<GlobalRule>({
     {.idName = "NAMED_PORT_CONNECTIONS",
      .description = "Use named port connections for elements with many ports",
      .checkConfigured = CheckNamedPortConnections},
+    {.idName = "SAME_FILE_BIND",
+     .description = "Keep bind directives separate from module declarations",
+     .check = CheckSameFileBind},
     {.idName = "NOF_PARAMETER_OVERRIDES",
      .description = "Expected # parameter overrides, found #module; endmodule",
      .check = CheckNofParameterOverrides},

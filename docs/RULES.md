@@ -222,3 +222,11 @@
   The rule counts ports using Surelog's binding before elaboration. When a
   SystemVerilog `config` selects a different declaration with a different
   port count, the rule may miss a violation or report one incorrectly.
+
+- `SAME_FILE_BIND`
+  Place a `bind` directive in a separate source file from the module it
+  instantiates and from the target module declaration. The rule checks module
+  targets, type-qualified instance lists accepted by Surelog, and simple
+  instance names resolved in the enclosing source scopes. Hierarchical targets
+  that Surelog cannot parse or resolve in its current mode are outside this
+  check's scope.
