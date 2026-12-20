@@ -29,6 +29,8 @@ using InstancesByScope =
 using NestedModules =
     std::unordered_multimap<SL::NodeId, SL::NodeId, SL::NodeIdHasher>;
 
+// std::nullopt lets the caller try global lookup. A valid path identifies the
+// declaration's file. An invalid path stops lookup on an ambiguous name.
 auto NestedModuleFile(const SL::FileContent* file, SL::NodeId reference,
                       const NestedModules& modules)
     -> std::optional<SL::PathId> {
