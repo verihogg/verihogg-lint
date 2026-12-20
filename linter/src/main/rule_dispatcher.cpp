@@ -20,6 +20,8 @@
 #include <string_view>
 #include <vector>
 
+#include "utils/uvm_path.h"
+
 namespace SL = SURELOG;
 
 namespace {
@@ -235,14 +237,9 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
     if (fileContent == nullptr) {
       continue;
     }
-    if (uvmDir.has_value()) {
-      const std::filesystem::path filePath =
-          SL::FileSystem::getInstance()->toPath(name);
-      std::error_code ec;
-      const auto rel = std::filesystem::relative(filePath, *uvmDir, ec);
-      if (!ec && !rel.empty() && rel.native().front() != '.') {
-        continue;
-      }
+    if (uvmDir &&
+        uvm::IsUvmFile(SL::FileSystem::getInstance()->toPath(name), *uvmDir)) {
+      continue;
     }
     if (!fileContent->isLibraryCellFile()) {
       sourceFiles.push_back(fileContent);
