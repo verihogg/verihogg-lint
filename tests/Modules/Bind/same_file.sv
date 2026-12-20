@@ -15,5 +15,7 @@ module bench(input logic clk);
   if (1) begin : gen_monitor
     local_dut inner_i(.clk);
     bind inner_i remote_monitor generated_local_i(.clk);
+    bind first_i remote_monitor outer_instance_i(.clk);
   end
+  bind local_dut remote_monitor type_from_bench_i(.clk);
 endmodule

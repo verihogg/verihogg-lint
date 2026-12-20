@@ -4,7 +4,7 @@ file(WRITE "${config}" "Checks:\n  - SAME_FILE_BIND\n")
 
 set(design "${FIXTURES}/design.sv")
 if(CASE STREQUAL "same_file")
-  set(expected 7:1 8:1 9:1 13:3 14:3 17:5)
+  set(expected 7:1 8:1 9:1 13:3 14:3 17:5 18:5 20:3)
   set(expected_exit 2)
 elseif(CASE STREQUAL "separate_files")
   set(expected_exit 0)

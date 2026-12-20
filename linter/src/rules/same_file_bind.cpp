@@ -95,8 +95,9 @@ auto TargetModuleFile(SL::Design* design, const SL::FileContent* file,
     return stops;
   }();
   SL::VObjectType scopeType = slNoType;
+  // sl_parent also considers its starting node, so advance past each scope.
   for (auto scope = file->sl_parent(directive, kScopes, scopeType); scope;
-       scope = file->sl_parent(scope, kScopes, scopeType)) {
+       scope = file->sl_parent(file->Parent(scope), kScopes, scopeType)) {
     SL::NodeId matchingInstantiation;
     for (const auto instantiation :
          file->sl_collect_all(scope, kInstantiations, kStops)) {
