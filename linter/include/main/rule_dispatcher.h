@@ -70,6 +70,7 @@
 #include "rules/missing_function_implementation.h"
 #include "rules/missing_task_implementation.h"
 #include "rules/modport_import_export_port.h"
+#include "rules/module_declaration_style.h"
 #include "rules/multiple_bins.h"
 #include "rules/multiple_dot_star_connection.h"
 #include "rules/named_port_connections.h"
@@ -307,6 +308,9 @@ const auto globalRules = std::to_array<GlobalRule>({
     {.idName = "SAME_FILE_BIND",
      .description = "Keep bind directives separate from module declarations",
      .check = CheckSameFileBind},
+    {.idName = "MODULE_DECLARATION_STYLE",
+     .description = "Use a consistent port declaration style for modules",
+     .checkConfigured = CheckModuleDeclarationStyle},
     {.idName = "NOF_PARAMETER_OVERRIDES",
      .description = "Expected # parameter overrides, found #module; endmodule",
      .check = CheckNofParameterOverrides},

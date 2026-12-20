@@ -230,3 +230,12 @@
   instance names resolved in the enclosing source scopes. Hierarchical targets
   that Surelog cannot parse or resolve in its current mode are outside this
   check's scope.
+
+- `MODULE_DECLARATION_STYLE`
+  Use the same ANSI or non-ANSI port declaration style for modules with ports.
+  By default, the style used by most project modules is expected. A tie produces
+  no diagnostics. Under `CheckOptions.MODULE_DECLARATION_STYLE`, set `styleName`
+  to `ANSI` or `non-ANSI` to enforce that style. An empty value selects the
+  majority, and an invalid value produces a warning and selects the majority.
+  Library files and the configured UVM source set do not count toward the
+  majority and are skipped by the check.

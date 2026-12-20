@@ -92,6 +92,7 @@ enum LintIdEnum : uint16_t {
   LINT_ILLEGAL_CHECKER_INSTANCE,
   LINT_NAMED_PORT_CONNECTIONS = 814,
   LINT_SAME_FILE_BIND,
+  LINT_MODULE_DECLARATION_STYLE,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -121,6 +122,8 @@ struct LintRuleInfo {
 };
 
 inline constexpr std::array kLintRules = {
+    LintRuleInfo{.type = LINT_MODULE_DECLARATION_STYLE,
+                 .text = "Use %s port declarations for this module"},
     LintRuleInfo{.type = LINT_SAME_FILE_BIND,
                  .text = "Place the bind directive in a separate file from "
                          "the module declaration"},
