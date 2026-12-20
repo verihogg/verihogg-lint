@@ -10,6 +10,7 @@
 #include <Surelog/SourceCompile/VObjectTypes.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -50,12 +51,16 @@ struct PackageCheckers {
 
 using CheckersByPackage = std::unordered_map<std::string_view, PackageCheckers>;
 
-struct ModuleDeclaration {
+struct DesignUnitDeclaration {
   const SL::FileContent* file = nullptr;
   SL::NodeId node{};
 
-  auto SourceFile() const -> SL::PathId {
-    return node ? file->getFileId(node) : SL::PathId{};
+  auto IsModule() const -> bool {
+    return node && file->Type(node) == paModule_declaration;
+  }
+
+  auto ModuleSourceFile() const -> SL::PathId {
+    return IsModule() ? file->getFileId(node) : SL::PathId{};
   }
 };
 
@@ -90,8 +95,9 @@ auto FindNestedModule(const SL::FileContent* file, SL::NodeId reference,
   return std::nullopt;
 }
 
-auto InstantiatedModule(SL::Design* design, const SL::FileContent* file,
-                        SL::NodeId instantiation) -> ModuleDeclaration {
+auto InstantiatedDeclaration(SL::Design* design, const SL::FileContent* file,
+                             SL::NodeId instantiation)
+    -> DesignUnitDeclaration {
   const auto declaration = file->Definition(instantiation);
   if (!declaration) {
     return {};
@@ -99,7 +105,8 @@ auto InstantiatedModule(SL::Design* design, const SL::FileContent* file,
   const auto definitionFile = file->GetDefinitionFile(instantiation);
   for (const auto& [id, content] : design->getAllFileContents()) {
     if (id == definitionFile && content != nullptr) {
-      if (content->Type(declaration) == paModule_declaration) {
+      const auto type = content->Type(declaration);
+      if (type == paModule_declaration || type == paInterface_declaration) {
         return {content, declaration};
       }
       break;
@@ -108,9 +115,9 @@ auto InstantiatedModule(SL::Design* design, const SL::FileContent* file,
   return {};
 }
 
-auto NamedTargetModule(SL::Design* design, const SL::FileContent* file,
-                       SL::NodeId reference, const NestedModules& nestedModules)
-    -> ModuleDeclaration {
+auto NamedTarget(SL::Design* design, const SL::FileContent* file,
+                 SL::NodeId reference, const NestedModules& nestedModules)
+    -> DesignUnitDeclaration {
   if (const auto nested = FindNestedModule(file, reference, nestedModules)) {
     return {file, *nested};
   }
@@ -135,7 +142,9 @@ auto NamedTargetModule(SL::Design* design, const SL::FileContent* file,
       definition = candidate;
     }
   }
-  if (definition == nullptr || definition->getType() != paModule_declaration) {
+  if (definition == nullptr ||
+      (definition->getType() != paModule_declaration &&
+       definition->getType() != paInterface_declaration)) {
     return {};
   }
   return {definition->getFileContents().front(),
@@ -168,9 +177,10 @@ auto IndexScopeInstances(const SL::FileContent* file, SL::NodeId scope,
   return instances;
 }
 
-auto TargetModule(SL::Design* design, const SL::FileContent* file,
-                  SL::NodeId directive, InstancesByScope& instancesByScope,
-                  const NestedModules& nestedModules) -> ModuleDeclaration {
+auto ResolveTarget(SL::Design* design, const SL::FileContent* file,
+                   SL::NodeId directive, InstancesByScope& instancesByScope,
+                   const NestedModules& nestedModules)
+    -> DesignUnitDeclaration {
   const auto target = file->Child(directive);
   if (!target || file->Type(target) != slStringConst) {
     return {};
@@ -178,7 +188,7 @@ auto TargetModule(SL::Design* design, const SL::FileContent* file,
   const auto name = file->SymName(target);
   if (file->Type(file->Sibling(target)) != paBind_instantiation) {
     // The form with a colon explicitly names a type before the instance list.
-    return NamedTargetModule(design, file, target, nestedModules);
+    return NamedTarget(design, file, target, nestedModules);
   }
 
   // An unqualified instance in scope takes precedence over a module type.
@@ -211,10 +221,10 @@ auto TargetModule(SL::Design* design, const SL::FileContent* file,
       if (const auto nested = FindNestedModule(file, type, nestedModules)) {
         return {file, *nested};
       }
-      return InstantiatedModule(design, file, instantiation);
+      return InstantiatedDeclaration(design, file, instantiation);
     }
   }
-  return NamedTargetModule(design, file, target, nestedModules);
+  return NamedTarget(design, file, target, nestedModules);
 }
 
 auto CollectPackageCheckers(SL::Design* design, std::string_view name)
@@ -242,18 +252,22 @@ auto CollectPackageCheckers(SL::Design* design, std::string_view name)
   return result;
 }
 
-auto ImportMayProvideChecker(SL::Design* design, const SL::FileContent* file,
-                             SL::NodeId import, std::string_view name,
-                             CheckersByPackage& checkersByPackage) -> bool {
+enum class CheckerMatch : std::uint8_t { None, Possible, Declared };
+
+auto FindImportedChecker(SL::Design* design, const SL::FileContent* file,
+                         SL::NodeId import, std::string_view name,
+                         CheckersByPackage& checkersByPackage) -> CheckerMatch {
   const auto package = file->Child(import);
   if (!package || file->Type(package) != slStringConst) {
-    return true;
+    return CheckerMatch::Possible;
   }
   const auto member = file->Sibling(package);
+  bool explicitName = false;
   if (member && file->Type(member) == slStringConst) {
     const auto imported = file->SymName(member);
-    if (imported != "*" && imported != name) {
-      return false;
+    explicitName = imported == name;
+    if (imported != "*" && !explicitName) {
+      return CheckerMatch::None;
     }
   }
   const auto packageName = file->SymName(package);
@@ -261,37 +275,59 @@ auto ImportMayProvideChecker(SL::Design* design, const SL::FileContent* file,
   if (inserted) {
     entry->second = CollectPackageCheckers(design, packageName);
   }
-  return entry->second.incomplete || entry->second.names.contains(name);
+  if (entry->second.names.contains(name)) {
+    // A wildcard candidate can be hidden by a local declaration.
+    return explicitName ? CheckerMatch::Declared : CheckerMatch::Possible;
+  }
+  return entry->second.incomplete ? CheckerMatch::Possible : CheckerMatch::None;
 }
 
-auto CanBindNestedModule(SL::Design* design, const SL::FileContent* file,
-                         SL::NodeId nested, std::string_view name,
-                         ModuleDeclaration target,
-                         CheckersByPackage& checkersByPackage) -> bool {
-  if (target.file != file) {
-    return false;
-  }
+auto FindTargetChecker(SL::Design* design, DesignUnitDeclaration target,
+                       std::string_view name,
+                       CheckersByPackage& checkersByPackage) -> CheckerMatch {
   static const SL::VObjectTypeUnorderedSet kDeclarations{paChecker_declaration,
                                                          paPackage_import_item};
-  const auto owner = FindEnclosingModule(file, nested);
-  bool visible = false;
+  auto result = CheckerMatch::None;
+  const auto* file = target.file;
   for (auto scope = target.node; scope;
        scope = FindEnclosingModule(file, scope)) {
-    // Surelog can parse a checker instance as a module instantiation.
     for (const auto declaration :
          file->sl_collect_all(scope, kDeclarations, NestedScopeStops())) {
+      auto match = CheckerMatch::None;
       if (file->Type(declaration) == paChecker_declaration) {
         if (file->SymName(file->Child(declaration)) == name) {
-          return false;
+          match = CheckerMatch::Declared;
         }
-      } else if (ImportMayProvideChecker(design, file, declaration, name,
-                                         checkersByPackage)) {
-        return false;
+      } else {
+        match = FindImportedChecker(design, file, declaration, name,
+                                    checkersByPackage);
+      }
+      if (match == CheckerMatch::Declared) {
+        // A declaration in an enclosing scope may be hidden in the target.
+        return scope == target.node ? match : CheckerMatch::Possible;
+      }
+      if (match == CheckerMatch::Possible) {
+        result = match;
       }
     }
-    visible = visible || scope == owner;
   }
-  return visible;
+  return result;
+}
+
+auto IsNestedModuleVisible(DesignUnitDeclaration nested,
+                           DesignUnitDeclaration target) -> bool {
+  if (target.file != nested.file || !target.IsModule()) {
+    return false;
+  }
+  const auto* file = nested.file;
+  const auto owner = FindEnclosingModule(file, nested.node);
+  for (auto scope = target.node; scope;
+       scope = FindEnclosingModule(file, scope)) {
+    if (scope == owner) {
+      return true;
+    }
+  }
+  return false;
 }
 }  // namespace
 
@@ -327,24 +363,26 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
       if (!source) {
         continue;
       }
-      const auto boundType = file->Child(instantiation);
-      const auto nested = file->Type(instantiation) == paModule_instantiation
-                              ? FindNestedModule(file, boundType, nestedModules)
-                              : std::nullopt;
-      bool sameFile =
-          !nested &&
-          source ==
-              InstantiatedModule(design, file, instantiation).SourceFile();
+      const auto target = ResolveTarget(design, file, directive,
+                                        instancesByScope, nestedModules);
+      bool sameFile = source == target.ModuleSourceFile();
       if (!sameFile) {
-        const auto target = TargetModule(design, file, directive,
-                                         instancesByScope, nestedModules);
-        // A nested bound module must be visible where bind inserts its
-        // instance.
-        sameFile = source == target.SourceFile() ||
-                   (nested && *nested && source == file->getFileId(*nested) &&
-                    CanBindNestedModule(design, file, *nested,
-                                        file->SymName(boundType), target,
-                                        checkersByPackage));
+        const auto boundType = file->Child(instantiation);
+        const auto nested =
+            file->Type(instantiation) == paModule_instantiation
+                ? FindNestedModule(file, boundType, nestedModules)
+                : std::nullopt;
+        const auto boundDeclaration =
+            nested ? DesignUnitDeclaration{file, *nested}
+                   : InstantiatedDeclaration(design, file, instantiation);
+        if (source == boundDeclaration.ModuleSourceFile() &&
+            (!nested || IsNestedModuleVisible(boundDeclaration, target))) {
+          // A checker declared in the target can shadow the compiled module.
+          const auto checker = FindTargetChecker(
+              design, target, file->SymName(boundType), checkersByPackage);
+          sameFile = nested ? checker == CheckerMatch::None
+                            : checker != CheckerMatch::Declared;
+        }
       }
       if (sameFile) {
         ReportError(file, directive, "", verihogg_lint::LINT_SAME_FILE_BIND,
