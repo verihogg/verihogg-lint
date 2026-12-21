@@ -11,14 +11,30 @@
 #include <cassert>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace SL = SURELOG;
 
 auto FindEnclosingModule(const SL::FileContent* fileContent, SL::NodeId node)
     -> SL::NodeId;
+
+using NestedModules =
+    std::unordered_map<SL::NodeId,
+                       std::unordered_map<std::string_view, SL::NodeId>,
+                       SL::NodeIdHasher>;
+
+auto IndexNestedModules(const SL::FileContent* file,
+                        std::span<const SL::NodeId> nodes) -> NestedModules;
+
+// An empty optional allows the compiled lookup. An invalid node means the
+// name is ambiguous in its nearest scope.
+auto FindNestedModule(const SL::FileContent* file, SL::NodeId reference,
+                      const NestedModules& modules)
+    -> std::optional<SL::NodeId>;
 
 auto HasSiblingOfType(const SL::FileContent* fileContent, SL::NodeId start,
                       SL::VObjectType type) -> bool;

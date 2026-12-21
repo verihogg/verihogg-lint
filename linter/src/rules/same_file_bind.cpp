@@ -30,8 +30,6 @@ using enum SL::VObjectType;
 using InstancesByName = std::unordered_map<std::string_view, SL::NodeId>;
 using InstancesByScope =
     std::unordered_map<SL::NodeId, InstancesByName, SL::NodeIdHasher>;
-using NestedModules =
-    std::unordered_multimap<SL::NodeId, SL::NodeId, SL::NodeIdHasher>;
 
 auto NestedScopeStops() -> const SL::VObjectTypeUnorderedSet& {
   static const SL::VObjectTypeUnorderedSet kScopes{
@@ -63,37 +61,6 @@ struct DesignUnitDeclaration {
     return IsModule() ? file->getFileId(node) : SL::PathId{};
   }
 };
-
-// std::nullopt lets the caller try global lookup. A valid node identifies the
-// declaration. An invalid node stops lookup on an ambiguous name.
-auto FindNestedModule(const SL::FileContent* file, SL::NodeId reference,
-                      const NestedModules& modules)
-    -> std::optional<SL::NodeId> {
-  if (modules.empty() || !reference || file->Type(reference) != slStringConst) {
-    return std::nullopt;
-  }
-  const auto name = file->SymName(reference);
-  for (auto scope = FindEnclosingModule(file, reference); scope;
-       scope = FindEnclosingModule(file, scope)) {
-    SL::NodeId match{};
-    const auto [first, last] = modules.equal_range(scope);
-    for (auto entry = first; entry != last; ++entry) {
-      const auto declaration = entry->second;
-      const auto identifier =
-          file->sl_get(file->Child(declaration), slStringConst);
-      if (identifier && file->SymName(identifier) == name) {
-        if (match) {
-          return SL::NodeId{};  // Ambiguous in this scope.
-        }
-        match = declaration;
-      }
-    }
-    if (match) {
-      return match;
-    }
-  }
-  return std::nullopt;
-}
 
 auto InstantiatedDeclaration(SL::Design* design, const SL::FileContent* file,
                              SL::NodeId instantiation)
@@ -341,16 +308,7 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
     static const SL::VObjectTypeUnorderedSet kNodes{paBind_directive,
                                                     paModule_declaration};
     const auto nodes = file->sl_collect_all(file->getRootNode(), kNodes);
-    NestedModules nestedModules;
-    for (const auto node : nodes) {
-      if (file->Type(node) == paModule_declaration) {
-        // Extern prototypes also have a header, but no endmodule token.
-        if (const auto owner = FindEnclosingModule(file, node);
-            owner && file->sl_get(node, paENDMODULE)) {
-          nestedModules.emplace(owner, node);
-        }
-      }
-    }
+    const auto nestedModules = IndexNestedModules(file, nodes);
     InstancesByScope instancesByScope;
     for (const auto directive : nodes) {
       if (file->Type(directive) != paBind_directive) {

@@ -106,11 +106,6 @@ struct Ports {
   std::vector<std::size_t> unnamedPositions;
 };
 
-using NestedModules =
-    std::unordered_map<SL::NodeId,
-                       std::unordered_map<std::string_view, SL::NodeId>,
-                       SL::NodeIdHasher>;
-
 struct CheckerNames {
   std::unordered_set<std::string_view> names{};
   bool mayImportMore = false;
@@ -239,53 +234,6 @@ auto MaySeeChecker(const SL::FileContent* file, SL::NodeId reference,
     }
   }
   return false;
-}
-
-auto IndexNestedModules(const SL::FileContent* file,
-                        std::span<const SL::NodeId> nodes) -> NestedModules {
-  using enum SL::VObjectType;
-  NestedModules modules;
-  for (const auto node : nodes) {
-    if (file->Type(node) != paModule_declaration) {
-      continue;
-    }
-    const auto owner = FindEnclosingModule(file, node);
-    // Extern prototypes have no endmodule and can accompany a definition.
-    if (!owner || !file->sl_get(node, paENDMODULE)) {
-      continue;
-    }
-    const auto name = file->sl_get(file->Child(node), slStringConst);
-    if (name) {
-      const auto [entry, inserted] =
-          modules[owner].try_emplace(file->SymName(name), node);
-      if (!inserted) {
-        entry->second = {};  // Keep the ambiguous name in this scope.
-      }
-    }
-  }
-  return modules;
-}
-
-// An empty optional allows the compiled lookup. An invalid node means the
-// name is ambiguous in its nearest scope.
-auto FindNestedModule(const SL::FileContent* file, SL::NodeId reference,
-                      const NestedModules& modules)
-    -> std::optional<SL::NodeId> {
-  if (modules.empty() || !reference ||
-      file->Type(reference) != SL::VObjectType::slStringConst) {
-    return std::nullopt;
-  }
-  const auto name = file->SymName(reference);
-  for (auto scope = FindEnclosingModule(file, reference); scope;
-       scope = FindEnclosingModule(file, scope)) {
-    if (const auto owner = modules.find(scope); owner != modules.end()) {
-      if (const auto match = owner->second.find(name);
-          match != owner->second.end()) {
-        return match->second;
-      }
-    }
-  }
-  return std::nullopt;
 }
 
 auto HasExternalPortName(const SL::FileContent* file, SL::NodeId port) -> bool {
