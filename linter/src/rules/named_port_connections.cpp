@@ -107,8 +107,13 @@ struct Ports {
 };
 
 struct CheckerNames {
-  std::unordered_set<std::string_view> names{};
+  std::unordered_set<std::string_view> declared{};
+  std::unordered_set<std::string_view> imported{};
   bool mayImportMore = false;
+
+  auto MayContain(std::string_view name) const -> bool {
+    return declared.contains(name) || imported.contains(name) || mayImportMore;
+  }
 };
 
 struct CheckerScopes {
@@ -179,7 +184,7 @@ auto CollectCheckerScopes(SL::Design* design) -> CheckerScopes {
                   : result.compilationUnit;
       if (kind == paChecker_declaration) {
         const auto name = file->SymName(file->Child(node));
-        checkers.names.insert(name);
+        checkers.declared.insert(name);
         result.declaredNames.insert(name);
       } else {
         checkers.mayImportMore = true;  // The package may re-export a checker.
@@ -198,14 +203,26 @@ auto CollectCheckerScopes(SL::Design* design) -> CheckerScopes {
     const auto scope = EnclosingCheckerScope(file, node);
     auto& visible = scope ? result.byFile[file][scope] : result.compilationUnit;
     if (imported == "*") {
-      visible.names.insert(candidates.names.begin(), candidates.names.end());
+      visible.imported.insert(candidates.declared.begin(),
+                              candidates.declared.end());
       visible.mayImportMore |= candidates.mayImportMore;
-    } else if (candidates.names.contains(imported) ||
-               candidates.mayImportMore) {
-      visible.names.insert(imported);
+    } else if (candidates.MayContain(imported)) {
+      visible.imported.insert(imported);
     }
   }
   return result;
+}
+
+auto HasLocalChecker(const SL::FileContent* file, SL::NodeId reference,
+                     const CheckerScopes& checkers) -> bool {
+  const auto scopes = checkers.byFile.find(file);
+  if (scopes == checkers.byFile.end()) {
+    return false;
+  }
+  const auto scope =
+      scopes->second.find(EnclosingCheckerScope(file, reference));
+  return scope != scopes->second.end() &&
+         scope->second.declared.contains(file->SymName(reference));
 }
 
 auto MaySeeChecker(const SL::FileContent* file, SL::NodeId reference,
@@ -216,8 +233,7 @@ auto MaySeeChecker(const SL::FileContent* file, SL::NodeId reference,
   }
   // With a shared compilation unit, file-level declarations can be visible
   // across input files. Keep the compiled lookup for these names.
-  if (checkers.compilationUnit.names.contains(name) ||
-      checkers.compilationUnit.mayImportMore) {
+  if (checkers.compilationUnit.MayContain(name)) {
     return true;
   }
   const auto scopes = checkers.byFile.find(file);
@@ -228,8 +244,7 @@ auto MaySeeChecker(const SL::FileContent* file, SL::NodeId reference,
        scope = EnclosingCheckerScope(file, scope)) {
     const auto candidates = scopes->second.find(scope);
     if (candidates != scopes->second.end() &&
-        (candidates->second.names.contains(name) ||
-         candidates->second.mayImportMore)) {
+        candidates->second.MayContain(name)) {
       return true;
     }
   }
@@ -354,7 +369,8 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
   using enum SL::VObjectType;
   const auto settings = ReadOptions(options);
   static const SL::VObjectTypeUnorderedSet kDeclarationsAndInstances{
-      paModule_declaration, paModule_instantiation, paInterface_instantiation,
+      paModule_declaration,    paChecker_declaration,
+      paModule_instantiation,  paInterface_instantiation,
       paProgram_instantiation, paUdp_instantiation};
   static const SL::VObjectTypeUnorderedSet kInstances{paHierarchical_instance,
                                                       paUdp_instance};
@@ -366,27 +382,34 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
     }
   }
   std::optional<CheckerScopes> checkerScopes;
+  const auto getCheckerScopes = [&]() -> const CheckerScopes& {
+    if (!checkerScopes) {
+      checkerScopes = CollectCheckerScopes(design);
+    }
+    return *checkerScopes;
+  };
   for (const auto* file : sources) {
     const auto nodes =
         file->sl_collect_all(file->getRootNode(), kDeclarationsAndInstances);
     const auto nestedModules = IndexNestedModules(file, nodes);
+    const bool hasCheckers = std::ranges::any_of(nodes, [file](auto node) {
+      return file->Type(node) == paChecker_declaration;
+    });
     for (const auto node : nodes) {
-      if (file->Type(node) == paModule_declaration) {
+      const auto kind = file->Type(node);
+      if (kind == paModule_declaration || kind == paChecker_declaration) {
         continue;
       }
       // Surelog can link a nested module reference to a same-named global one.
       const auto reference = file->Child(node);
-      auto nested = file->Type(file->Parent(node)) == paBind_instantiation
-                        ? std::nullopt
-                        : FindNestedModule(file, reference, nestedModules);
-      if (nested && *nested) {
-        if (!checkerScopes) {
-          checkerScopes = CollectCheckerScopes(design);
-        }
-        // A visible checker can use the same instantiation syntax as a module.
-        if (MaySeeChecker(file, reference, *checkerScopes)) {
-          nested = std::nullopt;
-        }
+      const bool inBind =
+          file->Type(file->Parent(node)) == paBind_instantiation;
+      auto nested = inBind ? std::nullopt
+                           : FindNestedModule(file, reference, nestedModules);
+      // A visible checker can use the same instantiation syntax as a module.
+      if (nested && *nested &&
+          MaySeeChecker(file, reference, getCheckerScopes())) {
+        nested = std::nullopt;
       }
       const auto declaration = nested ? *nested : file->Definition(node);
       if (!declaration) {
@@ -403,6 +426,12 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
       const auto ports =
           ReadPorts(declarationFile, declaration, settings.kinds);
       if (!ports || ports->count < settings.minimumPorts) {
+        continue;
+      }
+      // Surelog may link a directly declared checker to a same-named module.
+      if (!inBind && hasCheckers && reference &&
+          file->Type(reference) == slStringConst &&
+          HasLocalChecker(file, reference, getCheckerScopes())) {
         continue;
       }
       for (const auto instance : file->sl_get_all(node, kInstances)) {
