@@ -126,8 +126,9 @@ void CheckModuleDeclarationStyle(
     expected = ansi.size() > nonAnsi.size() ? Style::Ansi : Style::NonAnsi;
   }
 
-  const auto& violations = *expected == Style::Ansi ? nonAnsi : ansi;
-  const auto expectedName = *expected == Style::Ansi ? kAnsi : kNonAnsi;
+  const bool expectAnsi = *expected == Style::Ansi;
+  const auto& violations = expectAnsi ? nonAnsi : ansi;
+  const auto expectedName = expectAnsi ? kAnsi : kNonAnsi;
   for (const auto& [file, name] : violations) {
     ReportError(file, name, expectedName,
                 verihogg_lint::LINT_MODULE_DECLARATION_STYLE, errors, symbols);
