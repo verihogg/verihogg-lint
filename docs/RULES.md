@@ -231,6 +231,9 @@
   instance names resolved in the enclosing source scopes. Hierarchical targets
   that Surelog cannot parse or resolve in its current mode are outside this
   check's scope.
+  A `bind` that selects a `checker` made visible by `import pkg::*` in the
+  target scope may be flagged if a module with the same name is declared
+  in the file containing the `bind`.
 
 - `MODULE_DECLARATION_STYLE`
   Use the same ANSI or non-ANSI port declaration style for modules with ports.
