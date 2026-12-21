@@ -344,7 +344,9 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
     NestedModules nestedModules;
     for (const auto node : nodes) {
       if (file->Type(node) == paModule_declaration) {
-        if (const auto owner = FindEnclosingModule(file, node)) {
+        // Extern prototypes also have a header, but no endmodule token.
+        if (const auto owner = FindEnclosingModule(file, node);
+            owner && file->sl_get(node, paENDMODULE)) {
           nestedModules.emplace(owner, node);
         }
       }
