@@ -20,6 +20,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "main/lint_rules.h"
@@ -110,18 +111,134 @@ using NestedModules =
                        std::unordered_map<std::string_view, SL::NodeId>,
                        SL::NodeIdHasher>;
 
-auto CollectCheckerNames(SL::Design* design)
-    -> std::unordered_set<std::string_view> {
-  std::unordered_set<std::string_view> names;
-  for (const auto& [id, file] : design->getAllFileContents()) {
-    if (file != nullptr) {
-      for (const auto checker : file->sl_collect_all(
-               file->getRootNode(), SL::VObjectType::paChecker_declaration)) {
-        names.insert(file->SymName(file->Child(checker)));
+struct CheckerNames {
+  std::unordered_set<std::string_view> names{};
+  bool mayImportMore = false;
+};
+
+struct CheckerScopes {
+  std::unordered_set<std::string_view> declaredNames{};
+  CheckerNames compilationUnit{};
+  std::unordered_map<
+      const SL::FileContent*,
+      std::unordered_map<SL::NodeId, CheckerNames, SL::NodeIdHasher>>
+      byFile{};
+};
+
+auto EnclosingCheckerScope(const SL::FileContent* file, SL::NodeId node)
+    -> SL::NodeId {
+  using enum SL::VObjectType;
+  static const SL::VObjectTypeUnorderedSet kScopes{paModule_declaration,
+                                                   paInterface_declaration,
+                                                   paProgram_declaration,
+                                                   paPackage_declaration,
+                                                   paChecker_declaration,
+                                                   paClass_declaration,
+                                                   paFunction_declaration,
+                                                   paTask_declaration,
+                                                   paGenerate_begin_end_block,
+                                                   paSeq_block,
+                                                   paPar_block};
+  for (auto scope = file->Parent(node); scope; scope = file->Parent(scope)) {
+    const auto kind = file->Type(scope);
+    if (kScopes.contains(kind)) {
+      return scope;
+    }
+    if (kind == paGenerate_item) {
+      const auto parent = file->Type(file->Parent(scope));
+      if (parent == paIf_generate_construct || parent == paCase_generate_item ||
+          parent == paLoop_generate_construct) {
+        return scope;  // A single-item generate branch also introduces a scope.
       }
     }
   }
-  return names;
+  return {};
+}
+
+auto CollectCheckerScopes(SL::Design* design) -> CheckerScopes {
+  using enum SL::VObjectType;
+  static const SL::VObjectTypeUnorderedSet kDeclarations{
+      paChecker_declaration, paPackage_import_item,
+      paPackage_export_declaration};
+  CheckerScopes result;
+  std::unordered_map<std::string_view, CheckerNames> packages;
+  std::vector<std::pair<const SL::FileContent*, SL::NodeId>> imports;
+  for (const auto& [id, file] : design->getAllFileContents()) {
+    if (file == nullptr) {
+      continue;
+    }
+    for (const auto node :
+         file->sl_collect_all(file->getRootNode(), kDeclarations)) {
+      const auto kind = file->Type(node);
+      if (kind == paPackage_import_item) {
+        imports.emplace_back(file, node);
+        continue;
+      }
+      const auto scope = EnclosingCheckerScope(file, node);
+      const auto inPackage =
+          scope && file->Type(scope) == paPackage_declaration;
+      auto& checkers =
+          inPackage
+              ? packages[file->SymName(file->sl_get(scope, slStringConst))]
+          : scope ? result.byFile[file][scope]
+                  : result.compilationUnit;
+      if (kind == paChecker_declaration) {
+        const auto name = file->SymName(file->Child(node));
+        checkers.names.insert(name);
+        result.declaredNames.insert(name);
+      } else {
+        checkers.mayImportMore = true;  // The package may re-export a checker.
+      }
+    }
+  }
+  for (const auto& [file, node] : imports) {
+    const auto name = file->Child(node);
+    const auto package = packages.find(file->SymName(name));
+    if (package == packages.end()) {
+      continue;
+    }
+    const auto member = file->Sibling(name);
+    const auto imported = member ? file->SymName(member) : "*";
+    const auto& candidates = package->second;
+    const auto scope = EnclosingCheckerScope(file, node);
+    auto& visible = scope ? result.byFile[file][scope] : result.compilationUnit;
+    if (imported == "*") {
+      visible.names.insert(candidates.names.begin(), candidates.names.end());
+      visible.mayImportMore |= candidates.mayImportMore;
+    } else if (candidates.names.contains(imported) ||
+               candidates.mayImportMore) {
+      visible.names.insert(imported);
+    }
+  }
+  return result;
+}
+
+auto MaySeeChecker(const SL::FileContent* file, SL::NodeId reference,
+                   const CheckerScopes& checkers) -> bool {
+  const auto name = file->SymName(reference);
+  if (!checkers.declaredNames.contains(name)) {
+    return false;
+  }
+  // With a shared compilation unit, file-level declarations can be visible
+  // across input files. Keep the compiled lookup for these names.
+  if (checkers.compilationUnit.names.contains(name) ||
+      checkers.compilationUnit.mayImportMore) {
+    return true;
+  }
+  const auto scopes = checkers.byFile.find(file);
+  if (scopes == checkers.byFile.end()) {
+    return false;
+  }
+  for (auto scope = EnclosingCheckerScope(file, reference); scope;
+       scope = EnclosingCheckerScope(file, scope)) {
+    const auto candidates = scopes->second.find(scope);
+    if (candidates != scopes->second.end() &&
+        (candidates->second.names.contains(name) ||
+         candidates->second.mayImportMore)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 auto IndexNestedModules(const SL::FileContent* file,
@@ -300,7 +417,7 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
       files.try_emplace(id, file);
     }
   }
-  std::optional<std::unordered_set<std::string_view>> checkerNames;
+  std::optional<CheckerScopes> checkerScopes;
   for (const auto* file : sources) {
     const auto nodes =
         file->sl_collect_all(file->getRootNode(), kDeclarationsAndInstances);
@@ -315,26 +432,25 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
                         ? std::nullopt
                         : FindNestedModule(file, reference, nestedModules);
       if (nested && *nested) {
-        if (!checkerNames) {
-          checkerNames = CollectCheckerNames(design);
+        if (!checkerScopes) {
+          checkerScopes = CollectCheckerScopes(design);
         }
-        // A checker can use the same instantiation syntax as a module.
-        if (checkerNames->contains(file->SymName(reference))) {
+        // A visible checker can use the same instantiation syntax as a module.
+        if (MaySeeChecker(file, reference, *checkerScopes)) {
           nested = std::nullopt;
         }
       }
-      auto declaration = nested.value_or(SL::NodeId{});
+      const auto declaration = nested ? *nested : file->Definition(node);
+      if (!declaration) {
+        continue;
+      }
       const auto* declarationFile = file;
       if (!nested) {
-        declaration = file->Definition(node);
         const auto location = files.find(file->GetDefinitionFile(node));
         if (location == files.end()) {
           continue;
         }
         declarationFile = location->second;
-      }
-      if (!declaration) {
-        continue;
       }
       const auto ports =
           ReadPorts(declarationFile, declaration, settings.kinds);

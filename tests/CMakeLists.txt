@@ -212,7 +212,8 @@ gtest_discover_tests(cli_test)
 gtest_discover_tests(checker_checks_test)
 
 foreach(case IN ITEMS defaults threshold kinds modules disabled invalid_threshold invalid_kinds
-    nonansi_port_names attributed_connections nested_module nested_module_shadowing)
+    nonansi_port_names attributed_connections nested_module nested_module_shadowing
+    nested_module_checker_scope)
   add_test(NAME Modules.NamedPortConnections.${case}
     COMMAND ${CMAKE_COMMAND}
       "-DLINTER=$<TARGET_FILE:verihogg-lint>"
