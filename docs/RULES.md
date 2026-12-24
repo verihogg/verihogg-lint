@@ -236,6 +236,9 @@
   A `bind` that selects a `checker` made visible by `import pkg::*` in the
   target scope may be flagged if a module with the same name is declared
   in the file containing the `bind`.
+  If a signal in the target scope shadows a same-named `checker` from
+  `import pkg::*`, the rule may miss a `bind` in the same file as the
+  nested module it instantiates.
 
 - `MODULE_DECLARATION_STYLE`
   Use the same ANSI or non-ANSI port declaration style for modules with ports.
