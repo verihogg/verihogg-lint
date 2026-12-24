@@ -168,6 +168,7 @@ set(LINTER_SRC
     linter/src/rules/parametr_override.cpp
     linter/src/rules/multiple_dot_star_connection.cpp
     linter/src/rules/named_port_connections.cpp
+    linter/src/rules/bind_lookup.cpp
     linter/src/rules/same_file_bind.cpp
     linter/src/rules/module_declaration_style.cpp
     linter/src/rules/select_in_event_control.cpp

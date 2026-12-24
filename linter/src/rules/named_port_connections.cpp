@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "bind_lookup.h"
 #include "main/lint_rules.h"
 #include "utils/ast_utils.h"
 #include "utils/location_utils.h"
@@ -381,6 +382,7 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
       files.try_emplace(id, file);
     }
   }
+  bind_lookup::CheckersByPackage bindCheckers;
   std::optional<CheckerScopes> checkerScopes;
   const auto getCheckerScopes = [&]() -> const CheckerScopes& {
     if (!checkerScopes) {
@@ -392,6 +394,7 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
     const auto nodes =
         file->sl_collect_all(file->getRootNode(), kDeclarationsAndInstances);
     const auto nestedModules = IndexNestedModules(file, nodes);
+    bind_lookup::InstancesByScope bindInstances;
     const bool hasCheckers = std::ranges::any_of(nodes, [file](auto node) {
       return file->Type(node) == paChecker_declaration;
     });
@@ -404,14 +407,26 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
       const auto reference = file->Child(node);
       const bool inBind =
           file->Type(file->Parent(node)) == paBind_instantiation;
+      const auto compiled = file->Definition(node);
       auto nested = inBind ? std::nullopt
                            : FindNestedModule(file, reference, nestedModules);
-      // A visible checker can use the same instantiation syntax as a module.
-      if (nested && *nested &&
-          MaySeeChecker(file, reference, getCheckerScopes())) {
+      if (inBind && !compiled) {
+        nested = bind_lookup::FindNestedBindModule(file, node, nestedModules);
+        if (nested && *nested) {
+          const auto directive = file->Parent(file->Parent(node));
+          const auto target = bind_lookup::ResolveTarget(
+              design, file, directive, bindInstances, nestedModules);
+          if (!bind_lookup::ResolvesNestedBindModule(
+                  design, {file, *nested}, target, file->SymName(reference),
+                  bindCheckers)) {
+            nested = std::nullopt;
+          }
+        }
+      } else if (nested && *nested &&
+                 MaySeeChecker(file, reference, getCheckerScopes())) {
         nested = std::nullopt;
       }
-      const auto declaration = nested ? *nested : file->Definition(node);
+      const auto declaration = nested ? *nested : compiled;
       if (!declaration) {
         continue;
       }

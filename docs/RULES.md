@@ -221,8 +221,10 @@
   for that option.
   For ordinary instantiations, the rule prefers an unambiguous nested module in
   the enclosing scopes. Otherwise it uses Surelog's binding before elaboration.
-  The rule may miss positional connections when a `bind` directive instantiates
-  a nested module that Surelog does not resolve before elaboration.
+  When Surelog cannot resolve a nested module instantiated by `bind`, the
+  rule can still check module-type targets, simple instance names in scope,
+  and type-qualified instance lists accepted by Surelog if it can identify
+  the added module unambiguously. Unresolved hierarchical targets may be missed.
   When a SystemVerilog `config` selects a different declaration with a different
   port count, the rule may miss a violation or report one incorrectly.
 
