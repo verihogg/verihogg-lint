@@ -212,7 +212,7 @@ gtest_discover_tests(cli_test)
 gtest_discover_tests(checker_checks_test)
 
 foreach(case IN ITEMS defaults threshold kinds modules disabled invalid_threshold invalid_kinds
-    nonansi_port_names attributed_connections nested_module nested_module_shadowing
+    nonansi_port_names attributed_connections nested_module_shadowing
     nested_module_checker_scope local_checker_shadowing nested_bind bound_checker_shadowing)
   add_test(NAME Modules.NamedPortConnections.${case}
     COMMAND ${CMAKE_COMMAND}
@@ -222,7 +222,7 @@ foreach(case IN ITEMS defaults threshold kinds modules disabled invalid_threshol
       "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/check_named_port_connections.cmake")
 endforeach()
 
-foreach(case IN ITEMS same_file separate_files nested_type nested_instance
+foreach(case IN ITEMS same_file separate_files nested_targets
                       bound_nested_shadowing bound_nested_out_of_scope
                       bound_nested_imports bound_checker_shadowing nested_extern
                       wildcard_checker_shadowed)

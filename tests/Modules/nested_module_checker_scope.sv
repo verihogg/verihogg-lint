@@ -17,7 +17,11 @@ module chip(input logic clk, en, rst_n);
     monitor imported_checker_i(clk, en, rst_n);
   endmodule
 
-  monitor nested_i(clk, en, rst_n);
+  module stage(input logic clk, en, rst_n);
+    monitor nested_i(clk, en, rst_n);
+    monitor named_i(.clk, .en, .rst_n);
+  endmodule
+  stage stage_i(.clk, .en, .rst_n);
   local_checks local_i(.clk, .en, .rst_n);
   imported_checks imported_i(.clk, .en, .rst_n);
 endmodule
