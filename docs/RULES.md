@@ -225,6 +225,8 @@
   rule can still check module-type targets, simple instance names in scope,
   and type-qualified instance lists accepted by Surelog if it can identify
   the added module unambiguously. Unresolved hierarchical targets may be missed.
+  Surelog can resolve a nested module instantiated by `bind` to a same-named
+  global module, causing the rule to check the global module's ports.
   When a SystemVerilog `config` selects a different declaration with a different
   port count, the rule may miss a violation or report one incorrectly.
 
