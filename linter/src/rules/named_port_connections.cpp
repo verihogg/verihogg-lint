@@ -404,9 +404,10 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
           const auto directive = file->Parent(parent);
           const auto target = bind_lookup::ResolveTarget(
               design, file, directive, bindInstances, nestedModules);
-          if (!bind_lookup::ResolvesNestedBindModule(
-                  design, {file, *nested}, target, file->SymName(reference),
-                  bindCheckers)) {
+          if (!bind_lookup::IsNestedModuleVisible({file, *nested}, target) ||
+              bind_lookup::FindTargetChecker(
+                  design, target, file->SymName(reference), bindCheckers) !=
+                  bind_lookup::CheckerMatch::None) {
             nested = std::nullopt;
           }
         }

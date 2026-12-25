@@ -274,12 +274,4 @@ auto IsNestedModuleVisible(DesignUnitDeclaration nested,
   return false;
 }
 
-auto ResolvesNestedBindModule(SL::Design* design, DesignUnitDeclaration nested,
-                              DesignUnitDeclaration target,
-                              std::string_view name,
-                              CheckersByPackage& checkersByPackage) -> bool {
-  return IsNestedModuleVisible(nested, target) &&
-         FindTargetChecker(design, target, name, checkersByPackage) ==
-             CheckerMatch::None;
-}
 }  // namespace bind_lookup

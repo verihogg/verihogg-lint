@@ -58,8 +58,4 @@ auto FindNestedBindModule(const SL::FileContent* file, SL::NodeId instantiation,
 auto IsNestedModuleVisible(DesignUnitDeclaration nested,
                            DesignUnitDeclaration target) -> bool;
 
-auto ResolvesNestedBindModule(SL::Design* design, DesignUnitDeclaration nested,
-                              DesignUnitDeclaration target,
-                              std::string_view name,
-                              CheckersByPackage& checkersByPackage) -> bool;
 }  // namespace bind_lookup
