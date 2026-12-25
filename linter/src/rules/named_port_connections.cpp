@@ -405,15 +405,15 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
       }
       // Surelog can link a nested module reference to a same-named global one.
       const auto reference = file->Child(node);
-      const bool inBind =
-          file->Type(file->Parent(node)) == paBind_instantiation;
+      const auto parent = file->Parent(node);
+      const bool inBind = file->Type(parent) == paBind_instantiation;
       const auto compiled = file->Definition(node);
       auto nested = inBind ? std::nullopt
                            : FindNestedModule(file, reference, nestedModules);
       if (inBind && !compiled) {
         nested = bind_lookup::FindNestedBindModule(file, node, nestedModules);
         if (nested && *nested) {
-          const auto directive = file->Parent(file->Parent(node));
+          const auto directive = file->Parent(parent);
           const auto target = bind_lookup::ResolveTarget(
               design, file, directive, bindInstances, nestedModules);
           if (!bind_lookup::ResolvesNestedBindModule(
@@ -444,6 +444,16 @@ void CheckNamedPortConnections(SL::Design* design, SL::ErrorContainer* errors,
         continue;
       }
       // Surelog may link a directly declared checker to a same-named module.
+      if (inBind && compiled && reference &&
+          file->Type(reference) == slStringConst) {
+        const auto target = bind_lookup::ResolveTarget(
+            design, file, file->Parent(parent), bindInstances, nestedModules);
+        if (bind_lookup::FindTargetChecker(
+                design, target, file->SymName(reference), bindCheckers) ==
+            bind_lookup::CheckerMatch::Declared) {
+          continue;
+        }
+      }
       if (!inBind && hasCheckers && reference &&
           file->Type(reference) == slStringConst &&
           HasLocalChecker(file, reference, getCheckerScopes())) {
