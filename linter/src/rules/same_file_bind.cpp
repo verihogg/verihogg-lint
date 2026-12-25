@@ -2,13 +2,45 @@
 
 #include <Surelog/Common/NodeId.h>
 #include <Surelog/Design/FileContent.h>
+#include <Surelog/Design/ModuleDefinition.h>
+#include <Surelog/Design/Signal.h>
 #include <Surelog/SourceCompile/VObjectTypes.h>
+
+#include <algorithm>
+#include <string_view>
 
 #include "bind_lookup.h"
 #include "main/lint_rules.h"
 #include "utils/ast_utils.h"
 #include "utils/design_utils.h"
 #include "utils/location_utils.h"
+
+namespace {
+auto HasLocalSignal(bind_lookup::DesignUnitDeclaration target,
+                    std::string_view name) -> bool {
+  using enum SL::VObjectType;
+  const auto* file = target.file;
+  for (const auto& [id, module] : file->getModuleDefinitions()) {
+    if (module == nullptr || module->getNodeIds().empty() ||
+        module->getNodeIds().front() != target.node ||
+        module->getFileContents().empty() ||
+        module->getFileContents().front() != file) {
+      continue;
+    }
+    return std::ranges::any_of(
+        module->getSignals(), [file, name](const SL::Signal* signal) {
+          if (signal == nullptr || signal->getFileContent() != file ||
+              signal->getName() != name) {
+            return false;
+          }
+          const auto kind = file->Type(file->Parent(signal->getNodeId()));
+          return kind == paVariable_decl_assignment ||
+                 kind == paNet_decl_assignment;
+        });
+  }
+  return false;
+}
+}  // namespace
 
 void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
                        SL::SymbolTable* symbols) {
@@ -49,12 +81,24 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
         if (source == boundDeclaration.ModuleSourceFile()) {
           const auto name = file->SymName(file->Child(instantiation));
           // A checker declared in the target can shadow the bound module.
-          sameFile = nested ? bind_lookup::ResolvesNestedBindModule(
-                                  design, boundDeclaration, target, name,
-                                  checkersByPackage)
-                            : bind_lookup::FindTargetChecker(
-                                  design, target, name, checkersByPackage) !=
-                                  bind_lookup::CheckerMatch::Declared;
+          if (nested) {
+            sameFile = bind_lookup::ResolvesNestedBindModule(
+                design, boundDeclaration, target, name, checkersByPackage);
+            // In sibling modules, a signal in the target can hide a wildcard
+            // checker without hiding the module being bound.
+            if (!sameFile && target.IsModule() && target.file == file &&
+                FindEnclosingModule(file, target.node) ==
+                    FindEnclosingModule(file, *nested) &&
+                HasLocalSignal(target, name)) {
+              sameFile = bind_lookup::FindTargetChecker(design, target, name,
+                                                        checkersByPackage) ==
+                         bind_lookup::CheckerMatch::Possible;
+            }
+          } else {
+            sameFile = bind_lookup::FindTargetChecker(design, target, name,
+                                                      checkersByPackage) !=
+                       bind_lookup::CheckerMatch::Declared;
+          }
         }
       }
       if (sameFile) {

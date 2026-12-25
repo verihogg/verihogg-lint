@@ -224,7 +224,8 @@ endforeach()
 
 foreach(case IN ITEMS same_file separate_files nested_type nested_instance
                       bound_nested_shadowing bound_nested_out_of_scope
-                      bound_nested_imports bound_checker_shadowing nested_extern)
+                      bound_nested_imports bound_checker_shadowing nested_extern
+                      wildcard_checker_shadowed)
   add_test(NAME Modules.SameFileBind.${case}
     COMMAND ${CMAKE_COMMAND}
       "-DLINTER=$<TARGET_FILE:verihogg-lint>"
