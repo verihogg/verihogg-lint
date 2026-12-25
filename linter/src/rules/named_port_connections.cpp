@@ -275,24 +275,12 @@ auto HasExternalPortName(const SL::FileContent* file, SL::NodeId port) -> bool {
 auto ReadPorts(const SL::FileContent* file, SL::NodeId declaration,
                const ElementKinds& kinds) -> std::optional<Ports> {
   using enum SL::VObjectType;
-  switch (file->Type(declaration)) {
-    case paModule_declaration:
-      if (!kinds.modules) {
-        return {};
-      }
-      break;
-    case paInterface_declaration:
-      if (!kinds.interfaces) {
-        return {};
-      }
-      break;
-    case paProgram_declaration:
-      if (!kinds.programs) {
-        return {};
-      }
-      break;
-    default:
-      return {};
+  const auto kind = file->Type(declaration);
+  const bool enabled = (kind == paModule_declaration && kinds.modules) ||
+                       (kind == paInterface_declaration && kinds.interfaces) ||
+                       (kind == paProgram_declaration && kinds.programs);
+  if (!enabled) {
+    return {};
   }
   static const SL::VObjectTypeUnorderedSet kHeaders{
       paModule_ansi_header,    paModule_nonansi_header,
