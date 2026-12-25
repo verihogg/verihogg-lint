@@ -145,21 +145,6 @@ auto FindImportedChecker(SL::Design* design, const SL::FileContent* file,
   return entry->second.incomplete ? CheckerMatch::Possible : CheckerMatch::None;
 }
 
-auto IsNestedModuleVisible(DesignUnitDeclaration nested,
-                           DesignUnitDeclaration target) -> bool {
-  if (target.file != nested.file || !target.IsModule()) {
-    return false;
-  }
-  const auto* file = nested.file;
-  const auto owner = FindEnclosingModule(file, nested.node);
-  for (auto scope = target.node; scope;
-       scope = FindEnclosingModule(file, scope)) {
-    if (scope == owner) {
-      return true;
-    }
-  }
-  return false;
-}
 }  // namespace
 
 auto InstantiatedDeclaration(SL::Design* design, const SL::FileContent* file,
@@ -271,6 +256,22 @@ auto FindNestedBindModule(const SL::FileContent* file, SL::NodeId instantiation,
     return std::nullopt;
   }
   return FindNestedModule(file, file->Child(instantiation), nestedModules);
+}
+
+auto IsNestedModuleVisible(DesignUnitDeclaration nested,
+                           DesignUnitDeclaration target) -> bool {
+  if (target.file != nested.file || !target.IsModule()) {
+    return false;
+  }
+  const auto* file = nested.file;
+  const auto owner = FindEnclosingModule(file, nested.node);
+  for (auto scope = target.node; scope;
+       scope = FindEnclosingModule(file, scope)) {
+    if (scope == owner) {
+      return true;
+    }
+  }
+  return false;
 }
 
 auto ResolvesNestedBindModule(SL::Design* design, DesignUnitDeclaration nested,

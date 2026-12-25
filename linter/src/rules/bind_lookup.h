@@ -55,6 +55,9 @@ auto FindNestedBindModule(const SL::FileContent* file, SL::NodeId instantiation,
                           const NestedModules& nestedModules)
     -> std::optional<SL::NodeId>;
 
+auto IsNestedModuleVisible(DesignUnitDeclaration nested,
+                           DesignUnitDeclaration target) -> bool;
+
 auto ResolvesNestedBindModule(SL::Design* design, DesignUnitDeclaration nested,
                               DesignUnitDeclaration target,
                               std::string_view name,

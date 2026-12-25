@@ -78,26 +78,22 @@ void CheckSameFileBind(SL::Design* design, SL::ErrorContainer* errors,
             nested ? bind_lookup::DesignUnitDeclaration{file, *nested}
                    : bind_lookup::InstantiatedDeclaration(design, file,
                                                           instantiation);
-        if (source == boundDeclaration.ModuleSourceFile()) {
+        if (source == boundDeclaration.ModuleSourceFile() &&
+            (!nested ||
+             bind_lookup::IsNestedModuleVisible(boundDeclaration, target))) {
           const auto name = file->SymName(file->Child(instantiation));
-          // A checker declared in the target can shadow the bound module.
+          const auto checker = bind_lookup::FindTargetChecker(
+              design, target, name, checkersByPackage);
           if (nested) {
-            sameFile = bind_lookup::ResolvesNestedBindModule(
-                design, boundDeclaration, target, name, checkersByPackage);
             // In sibling modules, a signal in the target can hide a wildcard
             // checker without hiding the module being bound.
-            if (!sameFile && target.IsModule() && target.file == file &&
-                FindEnclosingModule(file, target.node) ==
-                    FindEnclosingModule(file, *nested) &&
-                HasLocalSignal(target, name)) {
-              sameFile = bind_lookup::FindTargetChecker(design, target, name,
-                                                        checkersByPackage) ==
-                         bind_lookup::CheckerMatch::Possible;
-            }
+            sameFile = checker == bind_lookup::CheckerMatch::None ||
+                       (checker == bind_lookup::CheckerMatch::Possible &&
+                        FindEnclosingModule(file, target.node) ==
+                            FindEnclosingModule(file, *nested) &&
+                        HasLocalSignal(target, name));
           } else {
-            sameFile = bind_lookup::FindTargetChecker(design, target, name,
-                                                      checkersByPackage) !=
-                       bind_lookup::CheckerMatch::Declared;
+            sameFile = checker != bind_lookup::CheckerMatch::Declared;
           }
         }
       }
