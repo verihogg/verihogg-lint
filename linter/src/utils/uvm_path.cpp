@@ -55,7 +55,11 @@ auto IsUvmFile(std::string_view pathStr, const fs::path& uvmDir) -> bool {
   }
   std::error_code ec;
   const auto rel = fs::relative(fs::path{pathStr}, uvmDir, ec);
-  return !ec && !rel.empty() && rel.native().front() != '.';
+  if (ec || rel.empty()) {
+    return false;
+  }
+  const auto first = *rel.begin();
+  return first != ".." && first != ".";
 }
 
 }  // namespace uvm

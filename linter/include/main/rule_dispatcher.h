@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include "fix/replacement.h"
@@ -69,13 +70,16 @@
 #include "rules/missing_function_implementation.h"
 #include "rules/missing_task_implementation.h"
 #include "rules/modport_import_export_port.h"
+#include "rules/module_declaration_style.h"
 #include "rules/multiple_bins.h"
 #include "rules/multiple_dot_star_connection.h"
+#include "rules/named_port_connections.h"
 #include "rules/nof_parameter_override.h"
 #include "rules/parameter_dynamic_array.h"
 #include "rules/parameter_override.h"
 #include "rules/prototype_return_data_type.h"
 #include "rules/repeat_in_sequence.h"
+#include "rules/same_file_bind.h"
 #include "rules/scalar_assignment_pattern.h"
 #include "rules/select_in_event_control.h"
 #include "rules/select_in_weight.h"
@@ -116,7 +120,11 @@ struct GlobalRule {
   std::string_view description;
   std::function<void(SURELOG::Design*, SURELOG::ErrorContainer*,
                      SURELOG::SymbolTable*)>
-      check;
+      check{};
+  void (*checkConfigured)(
+      SURELOG::Design*, SURELOG::ErrorContainer*, SURELOG::SymbolTable*,
+      std::span<const SURELOG::FileContent* const>, const YAML::Node&,
+      const std::optional<std::filesystem::path>&) = nullptr;
 };
 
 struct FixableGlobalRule {
@@ -294,6 +302,15 @@ const auto fixableRules = std::to_array<FixableRule>({
 constexpr size_t AllFixableRulesSize = fixableRules.size();
 
 const auto globalRules = std::to_array<GlobalRule>({
+    {.idName = "NAMED_PORT_CONNECTIONS",
+     .description = "Use named port connections for elements with many ports",
+     .checkConfigured = CheckNamedPortConnections},
+    {.idName = "SAME_FILE_BIND",
+     .description = "Keep bind directives separate from module declarations",
+     .check = CheckSameFileBind},
+    {.idName = "MODULE_DECLARATION_STYLE",
+     .description = "Use a consistent port declaration style for modules",
+     .checkConfigured = CheckModuleDeclarationStyle},
     {.idName = "NOF_PARAMETER_OVERRIDES",
      .description = "Expected # parameter overrides, found #module; endmodule",
      .check = CheckNofParameterOverrides},

@@ -209,3 +209,47 @@
    
 - `ILLEGAL_CHECKER_INSTANCE`
    Instance # of checker # not allowed in procedural code of checker
+
+- `NAMED_PORT_CONNECTIONS`
+  Use named connections when an instantiated module, interface, or program
+  declares at least three ports. Empty connection lists are allowed.
+  Under `CheckOptions.NAMED_PORT_CONNECTIONS`, set
+  `checkIffNofPortsGreaterThan` to override the inclusive minimum, or set
+  `elementKind` to a comma-separated list of `module`, `interface`, and
+  `program`. All three kinds are enabled by default.
+  An invalid value for either option produces a warning and uses the default
+  for that option.
+  For ordinary instantiations, the rule prefers an unambiguous nested module in
+  the enclosing scopes. Otherwise it uses Surelog's binding before elaboration.
+  When Surelog cannot resolve a nested module instantiated by `bind`, the
+  rule can still check module-type targets, simple instance names in scope,
+  and type-qualified instance lists accepted by Surelog if it can identify
+  the added module unambiguously. Unresolved hierarchical targets may be missed.
+  Surelog can resolve a nested module instantiated by `bind` to a same-named
+  global module, causing the rule to check the global module's ports.
+  When a SystemVerilog `config` selects a different declaration with a different
+  port count, the rule may miss a violation or report one incorrectly.
+
+- `SAME_FILE_BIND`
+  Place a `bind` directive in a separate source file from the module it
+  instantiates and from the target module declaration. The rule checks module
+  targets, type-qualified instance lists accepted by Surelog, and simple
+  instance names resolved in the enclosing source scopes. Hierarchical targets
+  that Surelog cannot parse or resolve in its current mode are outside this
+  check's scope.
+  A `bind` that selects a `checker` made visible by `import pkg::*` in the
+  target scope may be flagged if a module with the same name is declared
+  in the file containing the `bind`.
+  If the target and the bound nested module have the same enclosing module,
+  a variable or net declared directly in the target can disambiguate a
+  same-named `checker` from `import pkg::*`. Other shadowing cases may
+  still cause missed violations.
+
+- `MODULE_DECLARATION_STYLE`
+  Use the same ANSI or non-ANSI port declaration style for modules with ports.
+  By default, the style used by most project modules is expected. A tie produces
+  no diagnostics. Under `CheckOptions.MODULE_DECLARATION_STYLE`, set `styleName`
+  to `ANSI` or `non-ANSI` to enforce that style. An empty value selects the
+  majority, and an invalid value produces a warning and selects the majority.
+  Library files and the configured UVM source set do not count toward the
+  majority and are skipped by the check.

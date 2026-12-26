@@ -210,3 +210,35 @@ target_include_directories(checker_checks_test
 
 gtest_discover_tests(cli_test)
 gtest_discover_tests(checker_checks_test)
+
+foreach(case IN ITEMS defaults threshold kinds modules disabled invalid_threshold invalid_kinds
+    nonansi_port_names attributed_connections nested_module_shadowing
+    nested_module_checker_scope local_checker_shadowing nested_bind bound_checker_shadowing)
+  add_test(NAME Modules.NamedPortConnections.${case}
+    COMMAND ${CMAKE_COMMAND}
+      "-DLINTER=$<TARGET_FILE:verihogg-lint>"
+      "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/Modules"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Modules/${case}"
+      "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/check_named_port_connections.cmake")
+endforeach()
+
+foreach(case IN ITEMS same_file separate_files nested_targets
+                      bound_nested_shadowing bound_nested_out_of_scope
+                      bound_nested_imports bound_checker_shadowing nested_extern
+                      wildcard_checker_shadowed)
+  add_test(NAME Modules.SameFileBind.${case}
+    COMMAND ${CMAKE_COMMAND}
+      "-DLINTER=$<TARGET_FILE:verihogg-lint>"
+      "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/Modules/Bind"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Modules/Bind/${case}"
+      "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/Bind/check_same_file_bind.cmake")
+endforeach()
+
+foreach(case IN ITEMS majority configured uvm_include uvm_hidden_include project_include)
+  add_test(NAME Modules.DeclarationStyle.${case}
+    COMMAND ${CMAKE_COMMAND}
+      "-DLINTER=$<TARGET_FILE:verihogg-lint>"
+      "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/Modules/DeclarationStyle"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Modules/DeclarationStyle/${case}"
+      "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Modules/DeclarationStyle/check_module_declaration_style.cmake")
+endforeach()

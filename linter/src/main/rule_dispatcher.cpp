@@ -20,6 +20,8 @@
 #include <string_view>
 #include <vector>
 
+#include "utils/uvm_path.h"
+
 namespace SL = SURELOG;
 
 namespace {
@@ -74,10 +76,9 @@ auto BuildSetOfAllSelectedRules() -> std::unordered_set<std::string_view> {
   return set;
 }
 
-auto BuildSetOfSelectedRules(const std::filesystem::path& configFile)
+auto BuildSetOfSelectedRules(const YAML::Node& yaml)
     -> std::unordered_set<std::string_view> {
   std::unordered_set<std::string_view> set;
-  const auto yaml = GetYamlConfig(configFile);
   const auto checks = yaml[checks_key_string];
   if (!checks.IsDefined() || !checks.IsSequence()) {
     return BuildSetOfAllSelectedRules();
@@ -227,30 +228,39 @@ void RunAllRulesOnDesign(SL::Design* design, const vpiHandle& uhdmDesign,
     return;
   }
 
-  auto kRuleSet = BuildSetOfSelectedRules(configFile);
+  const auto yaml = GetYamlConfig(configFile);
+  const auto kRuleSet = BuildSetOfSelectedRules(yaml);
+  const auto ruleOptions = yaml["CheckOptions"];
+  std::vector<const SL::FileContent*> sourceFiles;
 
   for (auto& [name, fileContent] : design->getAllFileContents()) {
     if (fileContent == nullptr) {
       continue;
     }
-    if (uvmDir.has_value()) {
-      const std::filesystem::path filePath =
-          SL::FileSystem::getInstance()->toPath(name);
-      std::error_code ec;
-      const auto rel = std::filesystem::relative(filePath, *uvmDir, ec);
-      if (!ec && !rel.empty() && rel.native().front() != '.') {
-        continue;
-      }
+    if (uvmDir &&
+        uvm::IsUvmFile(SL::FileSystem::getInstance()->toPath(name), *uvmDir)) {
+      continue;
+    }
+    if (!fileContent->isLibraryCellFile()) {
+      sourceFiles.push_back(fileContent);
     }
     RunAllRules(fileContent, errors, symbols, kRuleSet);
     RunFixableRulesOnFile(fileContent, errors, symbols, kRuleSet, autofix);
   }
 
   for (const auto& rule : RuleInfo::globalRules) {
-    if (kRuleSet.find(rule.idName) == kRuleSet.end() && rule.check != nullptr) {
+    if (!kRuleSet.contains(rule.idName)) {
       continue;
     }
-    rule.check(design, errors, symbols);
+    if (rule.checkConfigured != nullptr) {
+      const auto options = ruleOptions.IsDefined() && ruleOptions.IsMap()
+                               ? ruleOptions[rule.idName]
+                               : YAML::Node{};
+      rule.checkConfigured(design, errors, symbols, sourceFiles, options,
+                           uvmDir);
+    } else if (rule.check) {
+      rule.check(design, errors, symbols);
+    }
   }
 
   RunFixableGlobalRules(design, errors, symbols, kRuleSet, autofix);

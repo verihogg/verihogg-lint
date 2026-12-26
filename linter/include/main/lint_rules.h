@@ -11,6 +11,8 @@ namespace verihogg_lint {
 using ED = SURELOG::ErrorDefinition;
 
 // NOLINTBEGIN(cppcoreguidelines-use-enum-class)
+// Keep LN0810–LN0813 available for the Assignment Statements rules.
+// NOLINTNEXTLINE(cert-int09-c)
 enum LintIdEnum : uint16_t {
   LINT_CLASS_VARIABLE_LIFETIME = 734,
   LINT_DPI_DECLARATION_STRING,
@@ -88,6 +90,9 @@ enum LintIdEnum : uint16_t {
   LINT_DUPLICATE_CHECKER,
   LINT_UNDECLARED_CHECKER,
   LINT_ILLEGAL_CHECKER_INSTANCE,
+  LINT_NAMED_PORT_CONNECTIONS = 814,
+  LINT_SAME_FILE_BIND,
+  LINT_MODULE_DECLARATION_STYLE,
 };
 // NOLINTEND(cppcoreguidelines-use-enum-class)
 
@@ -117,6 +122,13 @@ struct LintRuleInfo {
 };
 
 inline constexpr std::array kLintRules = {
+    LintRuleInfo{.type = LINT_MODULE_DECLARATION_STYLE,
+                 .text = "Use %s port declarations for this module"},
+    LintRuleInfo{.type = LINT_SAME_FILE_BIND,
+                 .text = "Place the bind directive in a separate file from "
+                         "the module declaration"},
+    LintRuleInfo{.type = LINT_NAMED_PORT_CONNECTIONS,
+                 .text = "Use named port connections for instance '%s'"},
     LintRuleInfo{.type = LINT_CLASS_VARIABLE_LIFETIME,
                  .text = "Class variable '%s' cannot use automatic lifetime"},
     LintRuleInfo{.type = LINT_DPI_DECLARATION_STRING,
